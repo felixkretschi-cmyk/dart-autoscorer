@@ -188,7 +188,7 @@ th{color:var(--mute);font-weight:600;font-size:14px}
 
 <!-- ============ GAME ============ -->
 <section id="game" class="scr">
-  <div class="gbar"><div id="gInfo"></div><button id="menuBtn">☰ Menü</button></div>
+  <div class="gbar"><div id="gInfo"></div><div style="display:flex;gap:6px"><button id="repBtn" title="Falsche Erkennung melden">⚠ Melden</button><button id="menuBtn">☰ Menü</button></div></div>
   <div id="players"></div>
   <div class="tbox">
     <div id="status"></div>
@@ -231,6 +231,22 @@ th{color:var(--mute);font-weight:600;font-size:14px}
   <div class="row"><button id="mCal">📷 Kamera neu kalibrieren</button></div>
   <div class="row"><button id="mSetup">Spiel beenden &amp; zum Setup</button></div>
   <div class="row"><button class="go" id="mClose">Schließen</button></div>
+</div></div>
+
+<!-- report a wrong detection -->
+<div class="modal" id="repM"><div class="sheet">
+  <h2>Erkennung melden</h2>
+  <p class="mute" style="margin-top:0">Es wird ein Bild mit allem erstellt, was die Kamera gesehen und erkannt hat. Das kannst du speichern oder teilen und mir dann schicken.</p>
+  <div class="mult" id="repKind" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+    <button data-k="Pfeil falsch gewertet" class="on">Falsch gewertet</button><button data-k="Pfeil nicht erkannt">Nicht erkannt</button>
+    <button data-k="Pfeil doppelt / Phantom">Doppelt / Phantom</button><button data-k="Scheibe falsch erkannt">Scheibe falsch</button>
+  </div>
+  <label class="mute" for="repTrue" style="display:block;margin-top:10px">Was war richtig? (z. B. „20, T20, 1“)</label>
+  <input id="repTrue" autocomplete="off" style="width:100%;margin-top:4px">
+  <label class="mute" for="repNote" style="display:block;margin-top:10px">Anmerkung (optional)</label>
+  <textarea id="repNote" rows="2" style="width:100%;margin-top:4px"></textarea>
+  <div class="row"><button id="repCancel">Abbrechen</button><button class="pri" id="repGo">Bericht erstellen</button></div>
+  <div id="repOut"></div>
 </div></div>
 
 <!-- winner -->
@@ -493,6 +509,22 @@ function hiFrom(src,sw,sh){
 }
 const grabHi=()=>hiFrom(video,video.videoWidth,video.videoHeight);
 function setRef(c){ref=c;refHi=c?grabHi():null;}
+/* ---------- report: keep what the camera saw for the last darts ---------- */
+const APPV='2026-12-18b';
+const REP=[];let repLastReject=0;
+const jcv=document.createElement('canvas');
+function toJpeg(f,q=.82){if(!f)return null;jcv.width=f.W;jcv.height=f.H;const x=jcv.getContext('2d');
+  x.putImageData(new ImageData(new Uint8ClampedArray(f.d.buffer?f.d:f.d),f.W,f.H),0,0);return jcv.toDataURL('image/jpeg',q);}
+function keep(kind,msg,r,before,after){
+  if(!G||curP()?.bot||!before||!after)return;
+  const now=performance.now();if(kind!=='Pfeil'){if(now-repLastReject<2500)return;repLastReject=now;}
+  const k=after.W/PW,hx=v=>(v+.5)*k-.5;let box=null,tip=null,ends=null;
+  if(r&&r.blob&&r.blob.length){let x0=1e9,y0=1e9,x1=-1,y1=-1;for(const i of r.blob){const x=i%PW,y=(i/PW)|0;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}box=[x0*k,y0*k,(x1+1)*k,(y1+1)*k];}
+  if(r&&r.tip){tip=[hx(r.tip.x),hx(r.tip.y)];ends=(r.tip.ends||[]).map(e=>[hx(e.x),hx(e.y)]);}
+  const ev={kind,msg,t:new Date().toLocaleTimeString('de-DE'),tip,ends,box,occ:!!r?.tip?.occ,player:curP()?.name,b:null,a:null};
+  REP.push(ev);if(REP.length>9)REP.shift();
+  setTimeout(()=>{ev.b=toJpeg(before);ev.a=toJpeg(after);},30);
+}
 // colour difference with global per-channel light compensation; dm = difference per pixel
 // a shadow darkens the board evenly in all colours; a dart has colours of its own
 function isShade(r,g,b,R,G,B){const q0=(r+2)/(R+2),q1=(g+2)/(G+2),q2=(b+2)/(B+2),lo=Math.min(q0,q1,q2),hi=Math.max(q0,q1,q2);return hi<.92&&lo>.4&&hi-lo<.08;}
@@ -585,8 +617,13 @@ function refineTip(t,sx,sy,L,cur,ref0,o){
   return {x:(x0+sx*last-sy*latAt)/k-.5,y:(y0+sy*last+sx*latAt)/k-.5};
 }
 // find the new dart between two frames; returns {none} or {tip,blob,bx,by}
-function findDart(cur,refF,curHi,refH){
+// how a dart looks from this camera: board-plane offset from the flight end to the point (learned from clearly seen darts)
+let dartVecs=store.get('ds.dv',[]);
+function dartVec(){if(dartVecs.length<3)return null;const m=k=>[...dartVecs].map(v=>v[k]).sort((a,b)=>a-b)[dartVecs.length>>1];return [m(0),m(1)];}
+function learnDart(tip){if(!tip||tip.occ||!tip.fb)return;dartVecs.push([tip.bx-tip.fb[0],tip.by-tip.fb[1]]);if(dartVecs.length>12)dartVecs.shift();store.set('ds.dv',dartVecs);}
+function findDart(cur,refF,curHi,refH,opt={}){
   const {bin,dm,c,o,sh}=diffBin(cur,refF,S.thr,true);
+  if(opt.excl)for(const i of opt.excl)bin[i]=0;
   const minD=Math.max(12,boardN*.0016);
   if(c<minD) return {c,none:true};
   const bl=blobs(bin,PW,PH);if(!bl.length) return {c,none:true};
@@ -612,7 +649,34 @@ function findDart(cur,refF,curHi,refH){
     if(rt>185&&ro<170)tip=tipOf(body,PW,S.tip,dm,S.thr,vp,!isA);
   }
   if(curHi&&refH&&tip.dir){const r=refineTip(tip.end,tip.dir[0],tip.dir[1],tip.L,curHi,refH,o);if(r){tip.x=r.x;tip.y=r.y;tip.hi=true;}}
-  const [bx,by]=apply(cal.i2b,(tip.x+.5)/PW,(tip.y+.5)/PH);
+  let [bx,by]=apply(cal.i2b,(tip.x+.5)/PW,(tip.y+.5)/PH);
+  // the point can be hidden behind a dart that is already in the board: the visible dart then stops at it.
+  // Follow the dart's line through the old dart: either the point shows again behind it, or it lies in the covered stretch.
+  if(tip.ends&&tip.ends.length===2&&tip.dir){
+    const F=tip.end===tip.ends[0]?tip.ends[1]:tip.ends[0];tip.fb=apply(cal.i2b,(F.x+.5)/PW,(F.y+.5)/PH);
+    if(opt.empty){const e=opt.empty,[ux,uy]=tip.dir;
+      const px=(s,q)=>{const x=Math.round(tip.x+ux*s-uy*q),y=Math.round(tip.y+uy*s+ux*q);return x<0||y<0||x>=PW||y>=PH?-1:y*PW+x;};
+      const isOld=i=>{const k=i*3;return Math.max(Math.abs(refF[k]-e[k]),Math.abs(refF[k+1]-e[k+1]),Math.abs(refF[k+2]-e[k+2]))>S.thr*1.2;};
+      const isNew=i=>bin[i]===1||dm[i]>S.thr*.8;
+      const row=s=>{let o=0,n=0;for(let q=-1;q<=1;q++){const i=px(s,q);if(i<0)continue;if(isNew(i))n++;else if(isOld(i))o++;}return {o,n};};
+      let a=-1;for(let s=0;s<=3;s+=.5)if(row(s).o>=2){a=s;break;}
+      if(a>=0){const maxJ=Math.max(8,Math.min(tip.L*.7,Rpx*.3));let b=-1,re=-1,miss=0;
+        for(let s=a;s<=a+maxJ;s+=.5){const r=row(s);
+          if(r.o>=1&&!r.n){b=s;continue;}
+          if(r.n>=1&&b>=0){re=s;miss=0;continue;}            // the point shows again behind the old dart
+          if(re>=0){if((miss+=.5)>2)break;continue;}
+          if(b>=0)break;}
+        let s2=-1;
+        if(re>=0)s2=re;
+        else if(b>a){const dv=dartVec();s2=(a+b)/2;
+          if(dv){const dl=Math.hypot(dv[0],dv[1]);let lo=a,hi=b; // the learned length, kept inside the covered stretch
+            for(let it=0;it<20;it++){const m=(lo+hi)/2,[qx,qy]=apply(cal.i2b,(tip.x+ux*m+.5)/PW,(tip.y+uy*m+.5)/PH);
+              if(Math.hypot(qx-tip.fb[0],qy-tip.fb[1])<dl)lo=m;else hi=m;}
+            s2=(lo+hi)/2;}}
+        if(s2>0){tip.x+=ux*s2;tip.y+=uy*s2;tip.occ=true;[bx,by]=apply(cal.i2b,(tip.x+.5)/PW,(tip.y+.5)/PH);}
+      }}
+  }
+  tip.bx=bx;tip.by=by;
   return {c,tip,blob,bx,by};
 }
 function detecting(){
@@ -674,20 +738,28 @@ function evaluate(cur){
     if(performance.now()-lastRecheck>5000){lastRecheck=performance.now();setTimeout(()=>runAuto(3,true),1200);}
     return;}
   if(c<minD){dlog('klein c='+c);return;}
-  const r=findDart(cur,ref,grabHi(),refHi);
-  if(r.none){dlog(r.light?'Licht c='+c+' blob='+r.n:'kein Pfeil c='+c);setRef(cur);return;}
-  const n=r.blob.length,rr=Math.hypot(r.bx,r.by);
-  if(rr>240||(rr>172&&n<typN*.6)){dlog('neben Board r='+(rr|0)+' n='+n);setRef(cur);return;}
+  const hiNow=grabHi();let r=findDart(cur,ref,hiNow,refHi,{empty:G.turn.darts.length?cleanRef:null});
+  if(r.none){const m=r.light?'Licht c='+c+' blob='+r.n:'kein Pfeil c='+c;dlog(m);keep('verworfen',m,null,refHi,hiNow);setRef(cur);return;}
+  let n=r.blob.length,rr=Math.hypot(r.bx,r.by);
+  if(rr>240||(rr>172&&n<typN*.6)){dlog('neben Board r='+(rr|0)+' n='+n);keep('verworfen','neben Board r='+(rr|0),r,refHi,hiNow);setRef(cur);return;}
   // a dart that wobbles or settles: where it was, the empty board shows again. A new dart never does that.
   if(cleanRef&&G.turn.darts.length){
     const {o}=diffBin(cur,cleanRef,S.thr);let van=0;
     for(const i of r.blob){const k=i*3;if(Math.max(Math.abs(cur[k]-cleanRef[k]-o[0]),Math.abs(cur[k+1]-cleanRef[k+1]-o[1]),Math.abs(cur[k+2]-cleanRef[k+2]-o[2]))<=S.thr)van++;}
-    if(van>n*.25){dlog('wippt van='+van+'/'+n);setRef(cur);return;}
+    if(van>n*.25){
+      // a new dart that knocked an old one: leave out where the old one was and look again
+      const ex=r.blob.filter(i=>{const k=i*3;return Math.max(Math.abs(cur[k]-cleanRef[k]-o[0]),Math.abs(cur[k+1]-cleanRef[k+1]-o[1]),Math.abs(cur[k+2]-cleanRef[k+2]-o[2]))<=S.thr;});
+      const r2=findDart(cur,ref,hiNow,refHi,{empty:cleanRef,excl:ex});
+      const onOld=r2.none?1:r2.blob.filter(i=>{const k=i*3;return Math.max(Math.abs(ref[k]-cleanRef[k]),Math.abs(ref[k+1]-cleanRef[k+1]),Math.abs(ref[k+2]-cleanRef[k+2]))>S.thr;}).length/r2.blob.length;
+      const nearOld=!r2.none&&G.turn.darts.some(d=>d.src==='cam'&&Math.hypot(d.x-r2.bx,d.y-r2.by)<20);
+      if(r2.none||r2.blob.length<Math.max(typN*.6,.45*dartA)||onOld>.35||nearOld||Math.hypot(r2.bx,r2.by)>172){dlog('wippt van='+van+'/'+n);keep('verworfen','wackelt (kein neuer Pfeil)',r,refHi,hiNow);setRef(cur);return;}
+      dlog('angestoßen + neuer Pfeil');r=r2;n=r2.blob.length;rr=Math.hypot(r.bx,r.by);}
   }
   const near=G.turn.darts.some(d=>d.src==='cam'&&Math.hypot(d.x-r.bx,d.y-r.by)<25);
-  if(!cleanRef&&(n<typN*.3||(near&&n<typN*.5))){dlog('zu klein n='+n+' typ='+(typN|0));setRef(cur);return;}
+  if(!cleanRef&&(n<typN*.3||(near&&n<typN*.5))){dlog('zu klein n='+n+' typ='+(typN|0));keep('verworfen','zu klein',r,refHi,hiNow);setRef(cur);return;}
   typN=Math.max(.4*dartA,Math.min(2.5*dartA,typN*.7+n*.3));dlog('PFEIL '+scoreAt(r.bx,r.by).label+' n='+n+' c='+c);
-  const s=scoreAt(r.bx,r.by);
+  const s=scoreAt(r.bx,r.by);if(r.tip.occ)dlog('Spitze verdeckt → verlängert');else learnDart(r.tip);
+  keep('Pfeil',s.label+(r.tip.occ?' (Spitze verdeckt, geschätzt)':''),r,refHi,hiNow);
   lastBlob={pix:r.blob,tip:r.tip,ends:r.tip.ends,t:performance.now(),W:PW,H:PH};
   setRef(cur);
   addDart({...s,x:r.bx,y:r.by,src:'cam'});
@@ -1133,6 +1205,69 @@ vb.addEventListener('click',e=>{
   addDart({...scoreAt(q.x,q.y),x:q.x,y:q.y,src:'tap'});
 });
 $('#menuBtn').onclick=()=>$('#menu').classList.add('on');
+let repKind='Pfeil falsch gewertet';
+$('#repBtn').onclick=()=>{$('#repOut').innerHTML='';$('#repTrue').value='';$('#repNote').value='';$('#repM').classList.add('on');};
+$('#repCancel').onclick=()=>$('#repM').classList.remove('on');
+$('#repKind').onclick=e=>{const b=e.target.closest('button');if(!b)return;repKind=b.dataset.k;$('#repKind').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));};
+const loadImg=src=>new Promise(r=>{if(!src)return r(null);const i=new Image();i.onload=()=>r(i);i.onerror=()=>r(null);i.src=src;});
+function drawGrid(x,W,H){if(!cal.ok)return;const P=(r,a)=>{const [u,v]=apply(cal.b2i,r*Math.sin(a),-r*Math.cos(a));return [u*W,v*H];};
+  x.save();x.strokeStyle='rgba(255,210,63,.7)';x.lineWidth=Math.max(1,W/900);
+  for(const r of [6.35,15.9,99,107,162,170]){x.beginPath();for(let k=0;k<=120;k++){const [px,py]=P(r,k*Math.PI/60);k?x.lineTo(px,py):x.moveTo(px,py);}x.stroke();}
+  for(let i=0;i<20;i++){const a=(i*18+9)*Math.PI/180,[ax,ay]=P(15.9,a),[bx,by]=P(170,a);x.beginPath();x.moveTo(ax,ay);x.lineTo(bx,by);x.stroke();}
+  x.restore();}
+function mark(x,ev,ox,oy,sc){
+  const S2=v=>v*sc;x.lineWidth=3;
+  if(ev.box){x.strokeStyle='#00d0ff';x.strokeRect(ox+S2(ev.box[0]),oy+S2(ev.box[1]),S2(ev.box[2]-ev.box[0]),S2(ev.box[3]-ev.box[1]));}
+  if(ev.ends)for(const e of ev.ends){x.strokeStyle='#ff3df0';x.beginPath();x.arc(ox+S2(e[0]),oy+S2(e[1]),9,0,7);x.stroke();}
+  if(ev.tip){x.strokeStyle='#000';x.lineWidth=5;x.beginPath();x.arc(ox+S2(ev.tip[0]),oy+S2(ev.tip[1]),11,0,7);x.stroke();x.strokeStyle='#ffd23f';x.lineWidth=3;x.stroke();
+    x.beginPath();x.moveTo(ox+S2(ev.tip[0])-18,oy+S2(ev.tip[1]));x.lineTo(ox+S2(ev.tip[0])+18,oy+S2(ev.tip[1]));x.moveTo(ox+S2(ev.tip[0]),oy+S2(ev.tip[1])-18);x.lineTo(ox+S2(ev.tip[0]),oy+S2(ev.tip[1])+18);x.lineWidth=1.5;x.stroke();}
+}
+async function buildReport(){
+  const live=video.videoWidth?hiFrom(video,video.videoWidth,video.videoHeight):null;
+  const W=1280,pad=16,lines=[];
+  lines.push(`Dart Autoscorer · Bericht ${new Date().toLocaleString('de-DE')} · Version ${APPV}`);
+  lines.push(`Problem: ${repKind}`+($('#repTrue').value.trim()?`   ·   Richtig wäre: ${$('#repTrue').value.trim()}`:''));
+  if($('#repNote').value.trim())lines.push('Anmerkung: '+$('#repNote').value.trim());
+  const vis=(G?.turn?.darts||[]).map(d=>d.label+(d.src==='cam'?'':'*')).join(' ');
+  lines.push(`Aufnahme jetzt: ${vis||'–'} · Spieler ${G?curP().name:'–'} · Phase ${G?.phase||'–'} · Empf. ${S.thr} · Spitze ${S.tip} · Kamera ${video.videoWidth}×${video.videoHeight}`);
+  const log=LOG.slice(-28);
+  const evs=REP.slice(-6).reverse();
+  const imgs=await Promise.all(evs.map(async e=>[await loadImg(e.b),await loadImg(e.a)]));
+  // layout
+  const head=lines.length*26+pad*2,liveH=live?Math.round(W*live.H/live.W):0;
+  const cellW=(W-pad*3)/2,crops=evs.map(e=>{const fw=imgs[0]?.[1]?.width||1280;let b=e.box||[0,0,fw,fw*.56];
+    const cx=(b[0]+b[2])/2,cy=(b[1]+b[3])/2,s=Math.max(b[2]-b[0],b[3]-b[1])*1.5+80;return [cx-s/2,cy-s/2,s,s];});
+  const rowH=Math.round(cellW)+34,logH=log.length*20+pad*2;
+  const H=head+liveH+pad+evs.length*(rowH+pad)+logH;
+  const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');
+  x.fillStyle='#111';x.fillRect(0,0,W,H);x.fillStyle='#fff';x.font='600 20px system-ui,sans-serif';x.textBaseline='top';
+  lines.forEach((l,i)=>x.fillText(l,pad,pad+i*26));
+  let y=head;
+  if(live){jcv.width=live.W;jcv.height=live.H;jcv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(live.d),live.W,live.H),0,0);
+    x.drawImage(jcv,0,y,W,liveH);x.save();x.translate(0,y);drawGrid(x,W,liveH);x.restore();
+    const sc=W/live.W;for(const e of REP.filter(e=>e.kind==='Pfeil').slice(-6))mark(x,{tip:e.tip},0,y,sc);
+    x.fillStyle='rgba(0,0,0,.6)';x.fillRect(0,y,330,30);x.fillStyle='#fff';x.fillText('Jetzt (gelb: erkannte Spitzen)',8,y+5);y+=liveH+pad;}
+  evs.forEach((e,i)=>{const [bi,ai]=imgs[i],[sx,sy,s]=crops[i],sc=cellW/s;
+    x.fillStyle=e.kind==='Pfeil'?'#ffd23f':'#ff8a8a';x.fillText(`${e.t}  ${e.kind}: ${e.msg}  (${e.player||''})`,pad,y);
+    [[bi,'vorher'],[ai,'nachher']].forEach(([im,t],j)=>{const ox=pad+j*(cellW+pad),oy=y+30;
+      x.save();x.beginPath();x.rect(ox,oy,cellW,cellW);x.clip();x.fillStyle='#222';x.fillRect(ox,oy,cellW,cellW);
+      if(im){x.drawImage(im,sx,sy,s,s,ox,oy,cellW,cellW);
+        if(j===1){x.save();x.translate(ox-sx*sc,oy-sy*sc);drawGrid(x,im.width*sc,im.height*sc);x.restore();mark(x,e,ox-sx*sc,oy-sy*sc,sc);}}
+      x.restore();x.fillStyle='rgba(0,0,0,.6)';x.fillRect(ox,oy,90,26);x.fillStyle='#fff';x.fillText(t,ox+6,oy+3);});
+    y+=rowH+pad;});
+  x.font='15px ui-monospace,monospace';x.fillStyle='#aaa';x.fillText('Protokoll:',pad,y+pad-4);
+  log.forEach((l,i)=>x.fillText(String(l).slice(0,150),pad,y+pad+16+i*20));
+  return new Promise(r=>c.toBlob(r,'image/jpeg',.85));
+}
+$('#repGo').onclick=async()=>{
+  $('#repGo').disabled=true;$('#repOut').innerHTML='<p class="mute">Erstelle Bild …</p>';
+  try{const blob=await buildReport();const file=new File([blob],`dart-bericht-${Date.now()}.jpg`,{type:'image/jpeg'});
+    const url=URL.createObjectURL(blob);
+    $('#repOut').innerHTML=`<p class="mute">Fertig (${Math.round(blob.size/1024)} KB). Teilen oder Bild lange drücken → „Zu Fotos hinzufügen“.</p><div class="row"><button class="pri" id="repShare">Teilen …</button><a id="repDl" download="${file.name}" href="${url}"><button>Herunterladen</button></a></div><img src="${url}" style="width:100%;border-radius:10px;margin-top:8px" alt="Bericht">`;
+    $('#repShare').onclick=async()=>{try{if(navigator.canShare&&navigator.canShare({files:[file]}))await navigator.share({files:[file],title:'Dart Autoscorer Bericht'});else toast('Teilen geht hier nicht – Bild lange drücken oder herunterladen.');}catch(e){}};
+  }catch(e){$('#repOut').innerHTML='<p class="mute">Fehler: '+e.message+'</p>';}
+  finally{$('#repGo').disabled=false;}
+};
 $('#mClose').onclick=()=>$('#menu').classList.remove('on');
 $('#mCal').onclick=()=>{$('#menu').classList.remove('on');openCal('game');};
 $('#mSetup').onclick=()=>{$('#menu').classList.remove('on');botTok++;show('setup');renderSetup();};
@@ -1162,7 +1297,7 @@ $('#wSetup').onclick=()=>{$('#winM').classList.remove('on');show('setup');render
 $('#wAgain').onclick=()=>{$('#winM').classList.remove('on');newGame();enterGame();};
 
 renderSetup();
-window.DS={classify,LOG,simAvg,botSigma,hiFrom,frameFrom,findDart,ensureProc,get vp(){return vp},computeCal,detectBoard,boardSVG,scoreAt,route,homog,apply,tipOf,largestBlob,cal,get G(){return G},S,det};
+window.DS={buildReport,REP,learnDart,get dartVecs(){return dartVecs},set dartVecs(v){dartVecs=v},classify,LOG,simAvg,botSigma,hiFrom,frameFrom,findDart,ensureProc,get vp(){return vp},computeCal,detectBoard,boardSVG,scoreAt,route,homog,apply,tipOf,largestBlob,cal,get G(){return G},S,det};
 }
 </script>
 </body>
