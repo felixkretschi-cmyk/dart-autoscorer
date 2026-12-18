@@ -144,9 +144,11 @@ th{color:var(--mute);font-weight:600;font-size:14px}
 <!-- ============ CALIBRATION ============ -->
 <section id="calib" class="scr">
   <h1>Kamera einrichten</h1>
-  <p>Ziehe die vier Punkte auf die <b>Außenkante des Doppelrings</b>, jeweils mittig in den Segmenten <b>20, 6, 3 und 11</b>. Das gelbe Gitter muss danach genau auf dem Board liegen.</p>
+  <p>Die Scheibe wird <b>automatisch erkannt</b>, sobald die Kamera läuft. Das gelbe Gitter sollte danach genau auf dem Board liegen. Falls nötig: Punkte auf die Außenkante des Doppelrings (Segmente 20, 6, 3, 11) ziehen.</p>
   <div id="calHost"></div>
-  <div class="row"><button id="camStart" class="go">Kamera starten</button><button id="calReset">Punkte zurücksetzen</button></div>
+  <p id="autoMsg" class="mute" aria-live="polite"></p>
+  <div class="row"><button id="autoBtn" class="go">🎯 Automatisch erkennen</button><button id="camStart">Kamera starten</button></div>
+  <div class="row"><button id="rotL" aria-label="20 ein rotes Segment gegen den Uhrzeigersinn">⟲ 20 verschieben</button><button id="rotR" aria-label="20 ein rotes Segment im Uhrzeigersinn">20 verschieben ⟳</button><button id="calReset">Punkte zurücksetzen</button></div>
   <h2>Erkennung</h2>
   <div class="grid3">
     <label><small>Pfeilspitze zeigt</small>
@@ -394,6 +396,7 @@ function drawOverlay(){
   if(calMode){octx.fillStyle='rgba(255,210,63,.95)';octx.font='700 13px Barlow,sans-serif';octx.textAlign='center';octx.textBaseline='middle';
     ORDER.forEach((n,i)=>{const a=i*18*Math.PI/180;const [x,y]=P(190*Math.sin(a),-190*Math.cos(a));octx.fillText(n,x,y);});}
   const now=performance.now();
+  if(calMode&&autoDbg&&now-autoDbg.t<8000){octx.fillStyle='#00e5ff';for(const [x,y] of autoDbg.pts){octx.beginPath();octx.arc(x*cw,y*ch,3,0,7);octx.fill();}}
   if(lastBlob&&now-lastBlob.t<(S.debug?6000:2500)){
     const sx=cw/lastBlob.W,sy=ch/lastBlob.H;
     if(S.debug){octx.fillStyle='rgba(0,200,255,.45)';for(const k of lastBlob.pix)octx.fillRect((k%lastBlob.W)*sx,((k/lastBlob.W)|0)*sy,sx,sy);
@@ -507,14 +510,158 @@ function loop(ts){
 }
 requestAnimationFrame(loop);
 
+/* ================= Auto calibration =================
+   Finds the red/green double and treble rings, walks rays outward from the board's
+   middle, takes the red<->green changes as segment borders and fits a homography
+   to them. 20 is assumed to be the red segment closest to the top of the image. */
+function classify(d,W,H){
+  const cls=new Uint8Array(W*H); // 1 red, 2 green
+  for(let i=0,j=0;i<W*H;i++,j+=4){
+    const r=d[j],g=d[j+1],b=d[j+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b),c=mx-mn;
+    if(mx<45||c<30||c/mx<.3) continue;
+    let h=mx===r?((g-b)/c+6)%6:mx===g?(b-r)/c+2:(r-g)/c+4;h*=60;
+    if(h<25||h>330)cls[i]=1;else if(h>75&&h<185)cls[i]=2;
+  }
+  return cls;
+}
+function homogLS(src,dst){
+  const M=[...Array(8)].map(()=>new Float64Array(9));
+  for(let i=0;i<src.length;i++){const [x,y]=src[i],[u,v]=dst[i];
+    for(const r of [[x,y,1,0,0,0,-u*x,-u*y,u],[0,0,0,x,y,1,-v*x,-v*y,v]])
+      for(let a=0;a<8;a++)for(let b=0;b<9;b++)M[a][b]+=r[a]*r[b];}
+  for(let c=0;c<8;c++){let p=c;for(let r=c+1;r<8;r++)if(Math.abs(M[r][c])>Math.abs(M[p][c]))p=r;
+    [M[c],M[p]]=[M[p],M[c]];if(Math.abs(M[c][c])<1e-12) return null;
+    for(let r=0;r<8;r++){if(r===c)continue;const f=M[r][c]/M[c][c];if(f)for(let k=c;k<9;k++)M[r][k]-=f*M[c][k];}}
+  const h=M.map((r,i)=>r[8]/r[i]);h.push(1);return h;
+}
+function ringTransitions(seq){
+  const v=seq.filter(p=>p&&p.pur>.6);if(v.length<seq.length*.45) return [];
+  const L=v.length,c=v.map((_,i)=>{let a=0,b=0;for(let o=-3;o<=3;o++)v[(i+o+L)%L].c===1?a++:b++;return a>=b?1:2;});
+  const out=[];
+  for(let i=0;i<L;i++){const j=(i+1)%L,p=v[i],q=v[j];if(c[i]===c[j])continue;
+    const dth=(q.th-p.th+360)%360;if(dth>6)continue;
+    out.push({type:c[i]===1?'RG':'GR',th:(p.th+dth/2)%360,x:(p.x+q.x)/2,y:(p.y+q.y)/2});}
+  return out;
+}
+// connected red/green area that looks most like a ring: lots of BOTH colours
+function ringBlob(bin,cls,W,H){
+  const dl=new Uint8Array(W*H);
+  for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){const i=y*W+x;if(bin[i]){for(let oy=-W;oy<=W;oy+=W)for(let ox=-1;ox<=1;ox++)dl[i+oy+ox]=1;}}
+  const lab=new Uint8Array(W*H),st=[];let best=null,bs=0;
+  for(let i=0;i<W*H;i++){if(!dl[i]||lab[i])continue;const pix=[];let r=0,g=0;lab[i]=1;st.push(i);
+    while(st.length){const k=st.pop();if(bin[k]){pix.push(k);cls[k]===1?r++:g++;}const x=k%W,y=(k/W)|0;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=W||ny>=H)continue;const j=ny*W+nx;if(dl[j]&&!lab[j]){lab[j]=1;st.push(j);}}}
+    const sc=Math.min(r,g);if(sc>bs&&pix.length>=120){bs=sc;best=pix;}}
+  return bs>=40?best:null;
+}
+function detectBoard(d,W,H){
+  const fail=msg=>({ok:false,msg});
+  const cls=classify(d,W,H),bin=new Uint8Array(W*H);let any=0;
+  for(let i=0;i<bin.length;i++)if(cls[i]){bin[i]=1;any++;}
+  if(any<W*H*.004) return fail('Keine roten/grünen Felder im Bild.');
+  const comp=ringBlob(bin,cls,W,H);if(!comp) return fail('Scheibe nicht gefunden.');
+  let x0=W,x1=0,y0=H,y1=0;for(const k of comp){const x=k%W,y=(k/W)|0;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
+  const mx=(x1-x0)*.08,my=(y1-y0)*.08,bx0=x0-mx,bx1=x1+mx,by0=y0-my,by1=y1+my;
+  if(x1-x0<W*.1||y1-y0<H*.1) return fail('Scheibe zu klein im Bild – Handy näher ran.');
+  const cx=(x0+x1)/2,cy=(y0+y1)/2,Rmax=Math.hypot(x1-x0,y1-y0)*.75,N=360,dbl=[],tre=[];
+  for(let k=0;k<N;k++){
+    const th=k*360/N,dx=Math.sin(th*Math.PI/180),dy=-Math.cos(th*Math.PI/180),runs=[];let cur=null,gap=0;
+    for(let s=2;s<Rmax;s+=.5){
+      const x=Math.round(cx+dx*s),y=Math.round(cy+dy*s);if(x<0||y<0||x>=W||y>=H||x<bx0||x>bx1||y<by0||y>by1)break;
+      const c=cls[y*W+x];
+      if(c){if(!cur||gap>4){cur={a:s,b:s,n:[0,0,0]};runs.push(cur);}cur.b=s;cur.n[c]++;gap=0;}else gap++;
+    }
+    const ok=runs.filter(r=>r.b-r.a>=1&&r.n[1]+r.n[2]>=3);
+    const pt=r=>{const m=(r.a+r.b)/2,c=r.n[1]>=r.n[2]?1:2;return {c,pur:r.n[c]/(r.n[1]+r.n[2]),m,th,x:cx+dx*m,y:cy+dy*m};};
+    const D=ok[ok.length-1];let T=null;
+    if(D){const dm=(D.a+D.b)/2;for(let q=ok.length-2;q>=0;q--){const m=(ok[q].a+ok[q].b)/2;if(m<=.38*dm)break;if(m<.82*dm){T=ok[q];break;}}}
+    dbl.push(D?pt(D):null);tre.push(T?pt(T):null);
+  }
+  // drop rays whose "double ring" is off the smooth outline (flights, objects next to the board)
+  const med=dbl.map((p,k)=>{if(!p)return 0;const a=[];for(let o=-6;o<=6;o++){const q=dbl[(k+o+N)%N];if(q)a.push(q.m);}a.sort((x,y)=>x-y);return a[a.length>>1];});
+  dbl.forEach((p,k)=>{if(p&&Math.abs(p.m-med[k])>.1*med[k]){dbl[k]=null;tre[k]=null;}});
+  const TD=ringTransitions(dbl);
+  if(TD.length<10) return fail('Segmente nicht erkannt – mehr Licht oder Handy gerader halten.');
+  // anchor: red segment nearest to the top is the 20; its right border is border 0
+  const L=TD.length;let anc=-1,bd=1e9;
+  for(let i=0;i<L;i++){const a=TD[i],b=TD[(i+1)%L];if(a.type!=='GR'||b.type!=='RG')continue;
+    const span=(b.th-a.th+360)%360;if(span>45)continue;const mid=(a.th+span/2)%360,dd=Math.min(mid,360-mid);if(dd<bd){bd=dd;anc=(i+1)%L;}}
+  if(anc<0) return fail('Segment 20 nicht gefunden.');
+  TD[anc].j=0;let j=0;
+  for(let m=1;m<L;m++){const p=TD[(anc+m-1)%L],t=TD[(anc+m)%L],dth=(t.th-p.th+360)%360;
+    let s=Math.max(1,Math.round(dth/18));const want=t.type!==p.type?1:0;
+    if(s%2!==want){s+=dth/18>s?1:-1;if(s<1)s+=2;}
+    j+=s;if(j>19)break;t.j=j;}
+  const src=[],dst=[],dbg=[];
+  const add=(jj,r,t)=>{const a=(jj*18+9)*Math.PI/180;src.push([r/170*Math.sin(a),-r/170*Math.cos(a)]);dst.push([t.x/W,t.y/H]);dbg.push([t.x/W,t.y/H]);};
+  for(const t of TD)if(t.j!=null)add(t.j,166,t);
+  for(const t of ringTransitions(tre)){let bj=null,b2=7;
+    for(const u of TD)if(u.j!=null&&u.type===t.type){const dd=Math.abs((t.th-u.th+540)%360-180);if(dd<b2){b2=dd;bj=u.j;}}
+    if(bj!=null)add(bj,103,t);}
+  if(src.length<10) return fail('Zu wenige Segmentgrenzen erkannt.');
+  let h=homogLS(src,dst);if(!h) return fail('Lage nicht berechenbar.');
+  // one robust refit without the worst outliers
+  const res=src.map((p,i)=>{const [u,v]=apply(h,p[0],p[1]);return Math.hypot((u-dst[i][0])*W,(v-dst[i][1])*H);});
+  const lim=Math.max(1.5,2.5*[...res].sort((a,b)=>a-b)[res.length>>1]);
+  const keep=res.map(r=>r<=lim);
+  if(keep.filter(Boolean).length>=10){const h2=homogLS(src.filter((_,i)=>keep[i]),dst.filter((_,i)=>keep[i]));if(h2)h=h2;}
+  // check: rings and singles must show the expected colours where the fit puts them
+  const at=(bx,by)=>{const [u,v]=apply(h,bx/170,by/170),x=Math.round(u*W),y=Math.round(v*H);if(x<1||y<1||x>=W-1||y>=H-1)return -1;
+    const n=[0,0,0];for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++)n[cls[(y+oy)*W+x+ox]]++;return n.indexOf(Math.max(...n));};
+  let hit=0,tot=0;
+  for(let i=0;i<20;i++){const a=i*18*Math.PI/180,s=Math.sin(a),c=-Math.cos(a),col=i%2?2:1;
+    for(const [r,want] of [[166,col],[103,col],[134,0],[60,0]]){tot++;if(at(r*s,r*c)===want)hit++;}}
+  const score=hit/tot;
+  if(score<.72) return fail(`Scheibe unsicher erkannt (${Math.round(score*100)} %).`);
+  const pts=BOARD_PTS.map(([x,y])=>apply(h,x/170,y/170));
+  if(pts.some(p=>!isFinite(p[0])||!isFinite(p[1]))) return fail('Lage nicht berechenbar.');
+  return {ok:true,pts,score,n:src.length,dbg};
+}
+const acv=document.createElement('canvas');
+function grabAuto(){
+  const vw=video.videoWidth,vh=video.videoHeight;if(!vw||!vh) return null;
+  const W=Math.min(480,vw),H=Math.round(W*vh/vw);acv.width=W;acv.height=H;
+  const c=acv.getContext('2d',{willReadFrequently:true});c.drawImage(video,0,0,W,H);
+  return {d:c.getImageData(0,0,W,H).data,W,H};
+}
+let autoDbg=null,autoBusy=false;
+const autoMsg=t=>{$('#autoMsg').textContent=t;};
+async function runAuto(tries=8){
+  if(autoBusy) return false;autoBusy=true;
+  try{
+    if(!stream&&!await startCam()){autoMsg('Kamera nicht verfügbar.');return false;}
+    autoMsg('Suche die Scheibe …');
+    let best=null,last=null;
+    for(let t=0;t<tries;t++){
+      await new Promise(r=>setTimeout(r,t?250:700));
+      const f=grabAuto();if(!f) continue;
+      const r=detectBoard(f.d,f.W,f.H);last=r;
+      if(r.ok&&(!best||r.score>best.score))best=r;
+      if(best&&best.score>.93)break;
+    }
+    if(!best){autoMsg((last?.msg||'Kein Kamerabild.')+' Du kannst die Punkte auch von Hand ziehen.');return false;}
+    cal.pts=best.pts;computeCal();placeHandles();autoDbg={pts:best.dbg,t:performance.now()};
+    autoMsg(`Scheibe erkannt (${Math.round(best.score*100)} % Übereinstimmung). Steht die gelbe 20 nicht auf der echten 20? Mit ⟲ / ⟳ verschieben.`);
+    return true;
+  }finally{autoBusy=false;}
+}
+function rotCal(deg){
+  if(!cal.ok) return;const f=deg*Math.PI/180,c=Math.cos(f),s=Math.sin(f);
+  cal.pts=BOARD_PTS.map(([x,y])=>apply(cal.b2i,x*c-y*s,x*s+y*c));computeCal();placeHandles();
+}
+
 /* ================= Calibration screen ================= */
 function openCal(back){
   calBack=back;placeCam('#calHost');camBox.classList.add('calib');placeHandles();
   $('#sTip').value=S.tip;$('#sThr').value=60+10-S.thr;$('#sDebug').checked=S.debug;
-  show('calib');startCam();keepAwake();
+  show('calib');keepAwake();
+  startCam().then(ok=>{if(ok&&!cal.saved)runAuto();});
 }
 let calBack='setup';
 $('#camStart').onclick=()=>startCam();
+$('#autoBtn').onclick=()=>runAuto();
+$('#rotL').onclick=()=>rotCal(-36);
+$('#rotR').onclick=()=>rotCal(36);
 $('#calReset').onclick=()=>{cal.pts=DEF_PTS.map(p=>p.slice());computeCal();placeHandles();};
 $('#sTip').onchange=e=>{S.tip=e.target.value;saveS();};
 $('#sThr').oninput=e=>{S.thr=60+10-(+e.target.value);saveS();};
@@ -535,11 +682,15 @@ function newGame(){
   U=[];pullPending=false;
 }
 async function enterGame(){
-  if(SU.mode==='cam'){
-    if(!cal.saved){toast('Bitte zuerst die Kamera einrichten.');openCal('game');return;}
-    const ok=await startCam();if(!ok){G.view='board';}
+  let ok=false;
+  if(SU.mode==='cam'){ok=await startCam();if(!ok)G.view='board';}
+  placeCam('#gameHost');show('game');keepAwake();speak('');render();
+  if(ok&&!cal.saved){ // first start: find the board on its own
+    $('#status').innerHTML='<b>Suche die Scheibe …</b>';
+    if(await runAuto()){store.set('ds.cal',cal.pts);cal.saved=true;toast('Scheibe automatisch erkannt');render();}
+    else{toast('Scheibe nicht automatisch gefunden – bitte kurz einrichten.',3500);openCal('game');return;}
   }
-  placeCam('#gameHost');show('game');keepAwake();speak('');render();save();maybeBot();
+  save();maybeBot();
 }
 $('#start').onclick=()=>{newGame();enterGame();};
 $('#resume').onclick=()=>{G=store.get('ds.game',null);if(!G)return;U=[];pullPending=false;readSetup();enterGame();};
@@ -706,7 +857,7 @@ $('#wSetup').onclick=()=>{$('#winM').classList.remove('on');show('setup');render
 $('#wAgain').onclick=()=>{$('#winM').classList.remove('on');newGame();enterGame();};
 
 renderSetup();
-window.DS={scoreAt,route,sigmaFor,SIG,homog,apply,tipOf,largestBlob,cal,get G(){return G},S,det};
+window.DS={detectBoard,boardSVG,scoreAt,route,sigmaFor,SIG,homog,apply,tipOf,largestBlob,cal,get G(){return G},S,det};
 }
 </script>
 </body>
