@@ -494,18 +494,21 @@ function hiFrom(src,sw,sh){
 const grabHi=()=>hiFrom(video,video.videoWidth,video.videoHeight);
 function setRef(c){ref=c;refHi=c?grabHi():null;}
 // colour difference with global per-channel light compensation; dm = difference per pixel
+// a shadow darkens the board evenly in all colours; a dart has colours of its own
+function isShade(r,g,b,R,G,B){const q0=(r+2)/(R+2),q1=(g+2)/(G+2),q2=(b+2)/(B+2),lo=Math.min(q0,q1,q2),hi=Math.max(q0,q1,q2);return hi<.92&&lo>.4&&hi-lo<.08;}
 function diffBin(a,b,thr,wantBin){
   const o=[0,0,0];
   for(let i=0,k=0;i<PW*PH;i++,k+=3)if(mask[i]){o[0]+=a[k]-b[k];o[1]+=a[k+1]-b[k+1];o[2]+=a[k+2]-b[k+2];}
   if(maskN){o[0]/=maskN;o[1]/=maskN;o[2]/=maskN;}
-  const bin=wantBin?new Uint8Array(PW*PH):null,dm=wantBin?new Uint8Array(PW*PH):null;let c=0;
+  const bin=wantBin?new Uint8Array(PW*PH):null,dm=wantBin?new Uint8Array(PW*PH):null,sh=wantBin?new Uint8Array(PW*PH):null;let c=0;
   for(let i=0,k=0;i<PW*PH;i++,k+=3){if(!mask[i])continue;
     // blown-out light (LED strip, lamp) flickers: never a dart
     if((a[k]>242&&a[k+1]>242&&a[k+2]>242)||(b[k]>242&&b[k+1]>242&&b[k+2]>242))continue;
     const v=Math.max(Math.abs(a[k]-b[k]-o[0]),Math.abs(a[k+1]-b[k+1]-o[1]),Math.abs(a[k+2]-b[k+2]-o[2]));
-    if(dm)dm[i]=v>255?255:v;
+    const shd=v>thr&&wantBin&&isShade(a[k],a[k+1],a[k+2],b[k]+o[0],b[k+1]+o[1],b[k+2]+o[2]); // looks like a shadow
+    if(dm)dm[i]=shd?0:v>255?255:v;if(shd)sh[i]=1;
     if(v>thr){c++;if(bin)bin[i]=1;}}
-  return {bin,dm,c,o};
+  return {bin,dm,c,o,sh};
 }
 function blobs(bin,W,H){
   const dl=new Uint8Array(W*H);
@@ -546,7 +549,8 @@ function tipOf(pix,W,mode,dm,thr,vpt,force){
         if(ul>L*.6&&Math.abs(ux*vx+uy*vy)/ul>.5) geo=Math.hypot(A.x-vpt.x,A.y-vpt.y)<Math.hypot(B.x-vpt.x,B.y-vpt.y);}
       if(geo!=null){lo=geo;how='geo';}else{lo=spread(true)<spread(false);how='width';}
     }}
-  const t=lo?A:B;let tx=t.x,ty=t.y;
+  const t=lo?A:B;
+  let tx=t.x,ty=t.y;
   // follow the thin steel tip further along the axis
   if(dm){const sx=lo?-vx:vx,sy=lo?-vy:vy,low=Math.max(8,thr*.45);let last=0,miss=0;
     for(let s=.5;s<=L*.35;s+=.5){let m=0;
@@ -559,10 +563,14 @@ function tipOf(pix,W,mode,dm,thr,vpt,force){
 function refineTip(t,sx,sy,L,cur,ref0,o){
   const k=cur.W/PW,W=cur.W,H=cur.H,a=cur.d,b=ref0.d;
   // single pixels while the picture is calm; 2×2 averages (half the sensor noise) when it is noisy
+  // a shadow (the dart's own, from a ring light) only darkens the board evenly in all colours: it is not the steel tip
+  const shade=(c,r)=>isShade(c[0],c[1],c[2],r[0]+o[0],r[1]+o[1],r[2]+o[2]);
   const d1=(x,y)=>{x=Math.round(x);y=Math.round(y);if(x<0||y<0||x>=W||y>=H)return 0;const j=(y*W+x)*4;
-    return Math.max(Math.abs(a[j]-b[j]-o[0]),Math.abs(a[j+1]-b[j+1]-o[1]),Math.abs(a[j+2]-b[j+2]-o[2]));};
-  const d4=(x,y)=>{x=Math.round(x-.5);y=Math.round(y-.5);if(x<0||y<0||x>=W-1||y>=H-1)return 0;let m=0;
-    for(let ch=0;ch<3;ch++){const j=(y*W+x)*4+ch,J=j+W*4;const v=Math.abs((a[j]+a[j+4]+a[J]+a[J+4]-b[j]-b[j+4]-b[J]-b[J+4])/4-o[ch]);if(v>m)m=v;}return m;};
+    const c=[a[j],a[j+1],a[j+2]],r=[b[j],b[j+1],b[j+2]];if(shade(c,r))return 0;
+    return Math.max(Math.abs(c[0]-r[0]-o[0]),Math.abs(c[1]-r[1]-o[1]),Math.abs(c[2]-r[2]-o[2]));};
+  const d4=(x,y)=>{x=Math.round(x-.5);y=Math.round(y-.5);if(x<0||y<0||x>=W-1||y>=H-1)return 0;const c=[0,0,0],r=[0,0,0];
+    for(let ch=0;ch<3;ch++){const j=(y*W+x)*4+ch,J=j+W*4;c[ch]=(a[j]+a[j+4]+a[J]+a[J+4])/4;r[ch]=(b[j]+b[j+4]+b[J]+b[J+4])/4;}
+    if(shade(c,r))return 0;return Math.max(Math.abs(c[0]-r[0]-o[0]),Math.abs(c[1]-r[1]-o[1]),Math.abs(c[2]-r[2]-o[2]));};
   const p95=f=>{const ns=[];for(let i=0;i<600;i++)ns.push(f(1+Math.random()*(W-3),1+Math.random()*(H-3)));ns.sort((p,q)=>p-q);return ns[570];};
   const n1=p95(d1),calm=n1*1.4<Math.max(12,S.thr*.45),dAt=calm?d1:d4;
   const x0=(t.x+.5)*k-sx*3*k,y0=(t.y+.5)*k-sy*3*k,low=calm?Math.max(12,S.thr*.45):Math.max(10,S.thr*.4,p95(d4)*1.4),band=Math.max(2,1.5*k),maxS=(L*.45+6)*k;
@@ -578,7 +586,7 @@ function refineTip(t,sx,sy,L,cur,ref0,o){
 }
 // find the new dart between two frames; returns {none} or {tip,blob,bx,by}
 function findDart(cur,refF,curHi,refH){
-  const {bin,dm,c,o}=diffBin(cur,refF,S.thr,true);
+  const {bin,dm,c,o,sh}=diffBin(cur,refF,S.thr,true);
   const minD=Math.max(12,boardN*.0016);
   if(c<minD) return {c,none:true};
   const bl=blobs(bin,PW,PH);if(!bl.length) return {c,none:true};
@@ -594,12 +602,14 @@ function findDart(cur,refF,curHi,refH){
   if(c-blob.length>Math.max(minD,.8*blob.length)) return {c,none:true,light:true,n:blob.length};
   // far bigger than a dart: a light or exposure change over a whole area
   if(blob.length>4.5*dartA) return {c,none:true,light:true,n:blob.length};
-  let tip=tipOf(blob,PW,S.tip,dm,S.thr,vp);
+  // the dart's shadow belongs to the change but not to the dart: leave it out when finding the point
+  const solid=blob.filter(i=>!sh[i]),body=solid.length>=Math.max(minD*.5,blob.length*.5)?solid:blob;
+  let tip=tipOf(body,PW,S.tip,dm,S.thr,vp);
   // plausibility: a "tip" far off the board while the other end sits on it is the flight
   if(S.tip==='auto'&&tip.ends.length===2){
     const rb=e=>{const [x,y]=apply(cal.i2b,(e.x+.5)/PW,(e.y+.5)/PH);return Math.hypot(x,y);};
     const isA=tip.end===tip.ends[0],rt=rb(tip.end),ro=rb(isA?tip.ends[1]:tip.ends[0]);
-    if(rt>185&&ro<170)tip=tipOf(blob,PW,S.tip,dm,S.thr,vp,!isA);
+    if(rt>185&&ro<170)tip=tipOf(body,PW,S.tip,dm,S.thr,vp,!isA);
   }
   if(curHi&&refH&&tip.dir){const r=refineTip(tip.end,tip.dir[0],tip.dir[1],tip.L,curHi,refH,o);if(r){tip.x=r.x;tip.y=r.y;tip.hi=true;}}
   const [bx,by]=apply(cal.i2b,(tip.x+.5)/PW,(tip.y+.5)/PH);
