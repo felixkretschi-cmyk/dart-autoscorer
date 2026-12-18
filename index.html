@@ -460,7 +460,7 @@ let typN=300,ref=null,prev=null,mask=null,maskN=0,boardN=1,Rpx=100,dartA=300,mas
 // true when a turn was closed with "Weiter" while its darts are still in the board:
 // the next big change is the player pulling them out, not a new throw.
 let pullPending=false;
-const det={state:'watch',stable:0,peak:0,quiet:0,m:0,c:0};
+const det={state:'watch',stable:0,peak:0,quiet:0,m:0,c:0,movN:0};
 function ensureProc(sw,sh){
   if(!sw||!sh) return false;
   const ph=Math.round(PW*sh/sw);
@@ -691,25 +691,22 @@ function step(){
   const cur=grab();if(!cur) return;
   if(!ref||!prev){
     setRef(cur);prev=cur;det.state='watch';
-    // start of a human turn: are the previous darts still in the board?
-    if(G.phase==='throw'&&!G.turn.darts.length){
-      const cl=isClean(cur);if(cl===false)pullPending=true;else{cleanRef=cur;pullPending=false;}
-      render();
-    }
+    // start of a human turn: the board as it is now is the empty board (darts were pulled before)
+    if(G.phase==='throw'&&!G.turn.darts.length){cleanRef=cur;pullPending=false;sawPerson=false;render();}
     return;
   }
   const mThr=Math.max(18,boardN*.0016),m=diffBin(cur,prev,S.thr).c;prev=cur;det.m=m;
   if(det.state==='watch'){
-    if(m>mThr){det.state='moving';det.stable=0;det.peak=m;return;}
+    if(m>mThr){det.state='moving';det.stable=0;det.peak=m;det.movN=1;return;}
     if(++det.quiet>8){det.quiet=0;const c=diffBin(cur,ref,S.thr).c;det.c=c;if(c<Math.max(8,boardN*.0015))setRef(cur);else if(c>Math.max(12,boardN*.0016)){det.peak=0;evaluate(cur);}}
     return;
   }
-  det.peak=Math.max(det.peak,m);
+  det.peak=Math.max(det.peak,m);det.movN++;
   if(m>mThr){det.stable=0;return;}
   if(++det.stable<5) return; // a dart can wobble for a moment
   det.state='watch';evaluate(cur);
 }
-let lastRecheck=0;
+let lastRecheck=0,lastBig=-1e9;
 function evaluate(cur){
   const c=diffBin(cur,ref,S.thr).c;det.c=c;
   const minD=Math.max(12,boardN*.0016),maxD=boardN*.29,big=boardN*.4,person=det.peak>big;
@@ -733,7 +730,16 @@ function evaluate(cur){
     if(person||sawPerson){setRef(cur);return;} // still pulling
     pullPending=false; // no one at the board: this is a throw with old darts still in
   }
-  if(person||c>maxD){dlog('groß c='+c+' peak='+det.peak);setRef(cur);toast('Große Bewegung – Referenz neu gesetzt');
+  if(person&&det.movN>=5)lastBig=performance.now(); // a person moves for a while; a light flicker does not
+  // just after someone was at the board nobody can have thrown yet: whatever changed (darts pulled) is the new normal
+  if(!person&&G.phase==='throw'&&performance.now()-lastBig<2200){setRef(cur);if(!G.turn.darts.length)cleanRef=cur;dlog('nach Bewegung c='+c+' → übernommen');return;}
+  if(person&&det.movN>=5&&G.turn.darts.length&&!curP().bot){
+    // someone went to the board mid-visit: the visit is over (a dart that fell out is a miss); go on once they leave
+    snap();while(!evalTurn().done)G.turn.darts.push({...MISS});
+    sawPerson=true;setRef(cur);dlog('Person an der Scheibe → Rest Miss, warte aufs Ziehen');afterChange();
+    if(G.phase!=='takeout'){commitTurn(true);}
+    return;}
+  if(person||c>maxD){dlog('groß c='+c+' peak='+det.peak);if(!G.turn.darts.length)cleanRef=cur; /* no darts yet: what is left after the movement is the empty board */setRef(cur);toast('Große Bewegung – Referenz neu gesetzt');
     // the phone may have been bumped: look for the board again (quietly, at most every 5 s)
     if(performance.now()-lastRecheck>5000){lastRecheck=performance.now();setTimeout(()=>runAuto(3,true),1200);}
     return;}
@@ -752,7 +758,7 @@ function evaluate(cur){
       const r2=findDart(cur,ref,hiNow,refHi,{empty:cleanRef,excl:ex});
       const onOld=r2.none?1:r2.blob.filter(i=>{const k=i*3;return Math.max(Math.abs(ref[k]-cleanRef[k]),Math.abs(ref[k+1]-cleanRef[k+1]),Math.abs(ref[k+2]-cleanRef[k+2]))>S.thr;}).length/r2.blob.length;
       const nearOld=!r2.none&&G.turn.darts.some(d=>d.src==='cam'&&Math.hypot(d.x-r2.bx,d.y-r2.by)<20);
-      if(r2.none||r2.blob.length<Math.max(typN*.6,.45*dartA)||onOld>.35||nearOld||Math.hypot(r2.bx,r2.by)>172){dlog('wippt van='+van+'/'+n);keep('verworfen','wackelt (kein neuer Pfeil)',r,refHi,hiNow);setRef(cur);return;}
+      if(r2.none||r2.blob.length<Math.max(typN*.4,.3*dartA)||onOld>.35||nearOld||Math.hypot(r2.bx,r2.by)>172){dlog('wippt van='+van+'/'+n+(r2.none?' r2:-':' r2 n='+r2.blob.length+' old='+onOld.toFixed(2)+' near='+nearOld+' typ='+(typN|0)+' dA='+(dartA|0)));keep('verworfen','wackelt (kein neuer Pfeil)',r,refHi,hiNow);setRef(cur);return;}
       dlog('angestoßen + neuer Pfeil');r=r2;n=r2.blob.length;rr=Math.hypot(r.bx,r.by);}
   }
   const near=G.turn.darts.some(d=>d.src==='cam'&&Math.hypot(d.x-r.bx,d.y-r.by)<25);
@@ -1085,7 +1091,7 @@ function commitTurn(noSnap){
   p.last=e.bust?'Bust':e.sum;p.lastD=G.turn.darts.map(d=>d.v);
   (G.hist=G.hist||[]).unshift({n:p.name,bot:!!p.bot,d:G.turn.darts.map(d=>[d.v,d.label]),sum:e.bust?0:e.sum,bust:e.bust,out:e.out,rem:e.bust?p.rem:e.rem});
   if(G.hist.length>40)G.hist.length=40;
-  G.turn={darts:[]};G.phase='throw';ref=null;lastBlob=null;
+  G.turn={darts:[]};G.phase='throw';ref=null;lastBlob=null;sawPerson=false;pullPending=false;
   if(e.out){p.legs++;
     if(p.legs>=G.cfg.legs){G.phase='over';render();save();store.del('ds.game');showWin(p);return;}
     toast(`${p.name} gewinnt das Leg!`,2600);G.players.forEach(q=>{q.rem=G.cfg.start;q.last=null;});G.starter=(G.starter+1)%G.players.length;G.cur=G.starter;G.leg++;
@@ -1095,10 +1101,8 @@ function commitTurn(noSnap){
 function nextBtn(){
   if(!G||curP().bot||G.phase==='over') return;
   // darts still stuck in the board? then the next camera change is the pull-out
-  const pull=camActive()&&G.turn.darts.length>0;
   snap(); // undo goes back to the turn as it was, before the misses were filled in
   while(G.turn.darts.length<3&&!evalTurn().done)G.turn.darts.push({...MISS});
-  pullPending=pull; // maybeBot() clears it again if a bot is next
   commitTurn(true);
 }
 function undo(){
@@ -1168,10 +1172,10 @@ function render(){
   let st='';
   if(G.phase==='over') st='Spiel beendet';
   else if(p.bot) st=e.done?`<b>${esc(p.name)}</b> wirft ${e.bust?'<b>Bust</b>':e.out?'<b>Check!</b>':'<b>'+e.sum+'</b>'}`:`<b>${esc(p.name)}</b> wirft …`;
-  else if(G.phase==='takeout') st=`<b>Pfeile ziehen</b> – geht danach automatisch weiter (oder „Weiter“)`;
+  else if(G.phase==='takeout') st=`<b>Pfeile ziehen</b> – danach geht es automatisch weiter`;
   else if(G.phase==='done') st=`Aufnahme fertig – Pfeile antippen zum Korrigieren, dann <b>Weiter</b>`;
   else if(camActive()&&pullPending) st=`<b>${esc(p.name)}</b> ist dran – erst die alten Pfeile ziehen, dann werfen`;
-  else if(camActive()) st=`<b>${esc(p.name)}</b> ist dran – Kamera wartet auf Pfeil ${G.turn.darts.length+1}/3`;
+  else if(camActive()) st=`<b>${esc(p.name)}</b> ist dran – Kamera wartet auf Pfeil ${G.turn.darts.length+1}/3`+(G.turn.darts.length?' <small class="mute">(daneben? einfach Pfeile ziehen)</small>':'');
   else st=`<b>${esc(p.name)}</b> ist dran – Board antippen oder „Eingabe“`;
   $('#status').innerHTML=st;
   // view
@@ -1179,7 +1183,7 @@ function render(){
   $('#gameHost').style.display=showCam?'block':'none';$('#vboard').style.display=showCam?'none':'block';
   $('#swap').innerHTML=G.view==='cam'?'◎<small>Board</small>':'📷<small>Kamera</small>';
   $('#gInfo').textContent=`Leg ${G.leg} · ${G.cfg.start} ${G.cfg.dbl?'Double Out':'Single Out'}${G.cfg.legs>1?' · First to '+G.cfg.legs:''}`;$('#swap').style.display=SU.mode==='cam'?'':'none';$('.actions').classList.toggle('noswap',SU.mode!=='cam');
-  $('#next').textContent=e.done?'Weiter ▶':'Aufnahme beenden';
+  $('#next').textContent='Weiter ▶';
   $('#next').disabled=$('#undo').disabled=$('#kp').disabled=!!p.bot;
   // board markers
   let m='';
