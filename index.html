@@ -62,8 +62,18 @@ label{display:block}
 .pc .rem{font:800 52px/1 'Barlow Condensed',sans-serif}
 .pc .st{font-size:13px;color:var(--mute)}
 #view{margin-top:10px;position:relative}
-#vboard svg{width:100%;max-width:520px;display:block;margin:0 auto}
-#status{margin-top:8px;min-height:24px;color:var(--mute);text-align:center}
+.gbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+#gInfo{color:var(--mute);font-size:14px}
+.gbar button{min-height:40px;padding:0 12px;font-size:15px}
+.tbox{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:10px;margin-top:10px}
+.tbox #turn .slot{background:var(--bg)}
+.actions{position:sticky;bottom:0;z-index:5;display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.6fr);gap:8px;margin:12px -14px 0;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
+.actions button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:58px;font-size:22px;line-height:1;padding:0 6px}
+.actions small{font-size:12px;font-weight:600}
+.actions.noswap{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,2fr)}
+.actions #next{font-size:19px}
+#vboard svg{width:min(100%,520px,52vh);display:block;margin:0 auto}
+#status{min-height:22px;color:var(--mute);text-align:center;margin-bottom:8px;font-size:15px}
 #status b{color:var(--ink)}
 #turn{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.1fr);gap:8px;margin-top:8px}
 .slot{background:var(--panel);border:1px solid var(--line);border-radius:12px;min-height:72px;font:800 38px/1 'Barlow Condensed',sans-serif;color:var(--ink);padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
@@ -86,7 +96,8 @@ label{display:block}
 .sum{display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--ink);color:#111;border-radius:12px;font:800 34px/1 'Barlow Condensed',sans-serif}
 .sum small{font:600 12px Barlow;color:#555}
 .sum.bust{background:var(--red);color:#fff}.sum.bust small{color:#fff}
-#hint{text-align:center;margin-top:8px;min-height:26px;font:800 22px 'Barlow Condensed',sans-serif;color:var(--gold)}
+#hint:empty{display:none}
+#hint{text-align:center;margin-top:8px;font:800 22px 'Barlow Condensed',sans-serif;color:var(--gold)}
 /* board */
 svg.board text{font:800 20px 'Barlow Condensed',sans-serif;fill:var(--ink);text-anchor:middle;dominant-baseline:central;pointer-events:none}
 svg.board .mk circle{fill:var(--gold);stroke:#000;stroke-width:2}
@@ -176,19 +187,21 @@ th{color:var(--mute);font-weight:600;font-size:14px}
 
 <!-- ============ GAME ============ -->
 <section id="game" class="scr">
+  <div class="gbar"><div id="gInfo"></div><button id="menuBtn">☰ Menü</button></div>
   <div id="players"></div>
+  <div class="tbox">
+    <div id="status"></div>
+    <div id="turn"></div>
+    <div id="hint"></div>
+  </div>
   <div id="view"><div id="gameHost"></div><div id="vboard"></div></div>
-  <div id="status"></div>
-  <div id="turn"></div>
-  <div id="hint"></div>
-  <div class="row">
-    <button id="undo">↶ Zurück</button>
-    <button id="kp">⌨︎ Eingabe</button>
-    <button id="swap">Board</button>
+  <div id="hist"></div>
+  <div class="actions">
+    <button id="undo" aria-label="Letzten Wurf zurücknehmen">↶<small>Zurück</small></button>
+    <button id="kp" aria-label="Wurf eingeben">⌨︎<small>Eingabe</small></button>
+    <button id="swap">◎<small>Board</small></button>
     <button class="go" id="next">Weiter</button>
   </div>
-  <div class="row"><button id="menuBtn">Menü</button></div>
-  <div id="hist"></div>
 </section>
 
 <!-- camera box (moved between calib and game) -->
@@ -259,17 +272,8 @@ function aimPoint(t){
 
 /* ================= Bots: skill model ================= */
 function gauss(){let u=0;while(!u)u=Math.random();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*Math.random())}
-const SIG=(()=>{ // sigma (mm) -> 3-dart average when aiming T20
-  const out=[],[ax,ay]=aimPoint(T20);let mn=1e9;
-  for(let s=1;s<=170;s+=1.5){let sum=0;const N=1600;for(let i=0;i<N;i++)sum+=scoreAt(ax+gauss()*s,ay+gauss()*s).v;mn=Math.min(mn,sum/N*3);out.push([s,mn]);}
-  return out;
-})();
-function sigmaFor(avg){
-  if(avg>=SIG[0][1]) return SIG[0][0];
-  for(let i=1;i<SIG.length;i++){const [s1,a1]=SIG[i-1],[s2,a2]=SIG[i];if(avg<=a1&&avg>=a2) return a1===a2?s1:s1+(a1-avg)/(a1-a2)*(s2-s1);}
-  return SIG[SIG.length-1][0];
-}
-const LEVELS=[[25,'Anfänger'],[40,'Hobby'],[55,'Kneipe'],[70,'Verein'],[85,'Liga'],[100,'Profi'],[110,'Weltklasse']];
+const LVL={25:'Anfänger',40:'Hobby',55:'Kneipe',70:'Verein',85:'Liga',100:'Profi',110:'Weltklasse'};
+const BOTAVG=[];for(let a=20;a<=110;a+=5)BOTAVG.push(a);
 
 /* ================= Checkout routes ================= */
 const TG=[];for(let n=1;n<=20;n++)TG.push(mk(n,1),mk(n,3),mk(n,2));TG.push(mk(25,1),mk(25,2));
@@ -337,7 +341,7 @@ const SU=Object.assign({players:[{name:'Du',bot:false},{name:'Bot',bot:true,avg:
 function renderSetup(){
   $('#plist').innerHTML=SU.players.map((p,i)=>`<div class="pl">
     <input data-i="${i}" class="pn" value="${esc(p.name)}" aria-label="Name" maxlength="16">
-    ${p.bot?`<select data-i="${i}" class="pa" aria-label="Bot-Stärke">${LEVELS.map(([a,l])=>`<option value="${a}" ${a==p.avg?'selected':''}>Ø ${a} · ${l}</option>`).join('')}</select>`:'<div class="chk mute">Mensch</div>'}
+    ${p.bot?`<select data-i="${i}" class="pa" aria-label="Bot-Stärke">${BOTAVG.map(a=>`<option value="${a}" ${a==p.avg?'selected':''}>Ø ${a}${LVL[a]?' · '+LVL[a]:''}</option>`).join('')}</select>`:'<div class="chk mute">Mensch</div>'}
     <button data-i="${i}" class="pd" aria-label="Entfernen" ${SU.players.length<2?'disabled':''}>✕</button></div>`).join('');
   $('#sStart').value=SU.start;$('#sOut').value=SU.dbl?'1':'0';$('#sLegs').value=SU.legs;$('#sMode').value=SU.mode;$('#sSpeak').checked=SU.speak;
   $('#resumeBox').style.display=store.get('ds.game',null)?'block':'none';
@@ -589,9 +593,21 @@ function findDart(cur,refF,curHi,refH){
 function detecting(){
   return screen==='game'&&G&&SU.mode==='cam'&&G.view==='cam'&&stream&&cal.ok&&!curP().bot&&(G.phase==='throw'||G.phase==='takeout')&&!$('.modal.on');
 }
+// cleanRef: the board without darts. A turn only ends on its own when the board looks
+// like that again (darts pulled) or someone clearly stood in front of it.
+let cleanRef=null,typN=0,sawPerson=false;
+function isClean(cur){return cleanRef?diffBin(cur,cleanRef,S.thr).c<Math.max(15,boardN*.0022)*1.6:null;}
 function step(){
   const cur=grab();if(!cur) return;
-  if(!ref||!prev){setRef(cur);prev=cur;det.state='watch';return;}
+  if(!ref||!prev){
+    setRef(cur);prev=cur;det.state='watch';
+    // start of a human turn: are the previous darts still in the board?
+    if(G.phase==='throw'&&!G.turn.darts.length){
+      const cl=isClean(cur);if(cl===false)pullPending=true;else{cleanRef=cur;pullPending=false;}
+      render();
+    }
+    return;
+  }
   const mThr=Math.max(18,boardN*.0016),m=diffBin(cur,prev,S.thr).c;prev=cur;det.m=m;
   if(det.state==='watch'){
     if(m>mThr){det.state='moving';det.stable=0;det.peak=m;return;}
@@ -600,22 +616,49 @@ function step(){
   }
   det.peak=Math.max(det.peak,m);
   if(m>mThr){det.stable=0;return;}
-  if(++det.stable<4) return;
+  if(++det.stable<5) return; // a dart can wobble for a moment
   det.state='watch';evaluate(cur);
 }
 let lastRecheck=0;
 function evaluate(cur){
   const c=diffBin(cur,ref,S.thr).c;det.c=c;
-  const minD=Math.max(15,boardN*.0022),maxD=boardN*.29,big=boardN*.4;
-  if(G.phase==='takeout'){if(c>minD||det.peak>big){setRef(cur);commitTurn();}return;}
-  if(pullPending&&(c>minD||det.peak>big)){pullPending=false;setRef(cur);lastBlob=null;render();return;}
-  if(det.peak>big||c>maxD){setRef(cur);toast('Große Bewegung – Referenz neu gesetzt');
+  const minD=Math.max(15,boardN*.0022),maxD=boardN*.29,big=boardN*.4,person=det.peak>big;
+  // darts pulled? = board looks empty again, or someone was at the board and has left again
+  const pulled=()=>{
+    if(person)sawPerson=true;
+    if(!cleanRef) return person||c>minD?'drift':false;
+    const cc=diffBin(cur,cleanRef,S.thr).c;
+    if(cc<minD*1.6) return 'clean';
+    if(sawPerson&&cc<maxD*.4) return cc<minD*4?'drift':'darts'; // person gone; light may have changed
+    return false;
+  };
+  if(G.phase==='takeout'){
+    const r=pulled();setRef(cur); // wobble, shadow, light: not a reason to switch players
+    if(r){sawPerson=false;if(r!=='darts')cleanRef=cur;commitTurn();}
+    return;}
+  if(pullPending){
+    const r=pulled();
+    if(r){pullPending=false;sawPerson=false;setRef(cur);if(r!=='darts')cleanRef=cur;lastBlob=null;render();return;}
+    if(person||sawPerson){setRef(cur);return;} // still pulling
+    pullPending=false; // no one at the board: this is a throw with old darts still in
+  }
+  if(person||c>maxD){setRef(cur);toast('Große Bewegung – Referenz neu gesetzt');
     // the phone may have been bumped: look for the board again (quietly, at most every 5 s)
     if(performance.now()-lastRecheck>5000){lastRecheck=performance.now();setTimeout(()=>runAuto(3,true),1200);}
     return;}
   if(c<minD) return;
   const r=findDart(cur,ref,grabHi(),refHi);
   if(r.none){setRef(cur);return;}
+  const n=r.blob.length;
+  // a dart that wobbles or settles: where it was, the empty board shows again. A new dart never does that.
+  if(cleanRef&&G.turn.darts.length){
+    const {o}=diffBin(cur,cleanRef,S.thr);let van=0;
+    for(const i of r.blob){const k=i*3;if(Math.max(Math.abs(cur[k]-cleanRef[k]-o[0]),Math.abs(cur[k+1]-cleanRef[k+1]-o[1]),Math.abs(cur[k+2]-cleanRef[k+2]-o[2]))<=S.thr)van++;}
+    if(van>n*.25){setRef(cur);return;}
+  }
+  const near=G.turn.darts.some(d=>d.src==='cam'&&Math.hypot(d.x-r.bx,d.y-r.by)<25);
+  if(typN&&(n<typN*(cleanRef?.2:.3)||(!cleanRef&&near&&n<typN*.5))){setRef(cur);return;}
+  typN=typN?typN*.7+n*.3:n;
   const s=scoreAt(r.bx,r.by);
   lastBlob={pix:r.blob,tip:r.tip,ends:r.tip.ends,t:performance.now(),W:PW,H:PH};
   setRef(cur);
@@ -803,7 +846,7 @@ const curP=()=>G.players[G.cur];
 function newGame(){
   readSetup();
   G={cfg:{start:SU.start,dbl:SU.dbl,legs:SU.legs},view:SU.mode==='cam'?'cam':'board',
-     players:SU.players.map(p=>({name:(p.name||'Spieler').trim()||'Spieler',bot:p.bot?{avg:p.avg,sigma:sigmaFor(p.avg)}:null,legs:0,rem:SU.start,pts:0,darts:0,last:null,best:0})),
+     players:SU.players.map(p=>({name:(p.name||'Spieler').trim()||'Spieler',bot:p.bot?{avg:p.avg,sigma:botSigma(p.avg,SU.start,SU.dbl)}:null,legs:0,rem:SU.start,pts:0,darts:0,last:null,best:0})),
      cur:0,starter:0,turn:{darts:[]},phase:'throw',leg:1,hist:[]};
   U=[];pullPending=false;
 }
@@ -880,26 +923,39 @@ function undo(){
 function save(){if(G&&G.phase!=='over')store.set('ds.game',G);}
 
 /* bots */
-function botTarget(rem,left){
-  const dbl=G.cfg.dbl;const r=route(rem,left,dbl)||(rem<=170?route(rem,3,dbl):null);
+function botTarget(rem,left,dbl=G.cfg.dbl){
+  const r=route(rem,left,dbl)||(rem<=170?route(rem,3,dbl):null);
   return r?r.list[0]:T20;
+}
+function botDart(rem,left,sig,dbl){const t=botTarget(rem,left,dbl),[ax,ay]=aimPoint(t),x=ax+gauss()*sig,y=ay+gauss()*sig;return {...scoreAt(x,y),x,y,src:'bot'};}
+// average a bot really plays over whole legs (scoring, setting up, doubles, busts)
+function simAvg(sig,legs,start,dbl){
+  let pts=0,darts=0;
+  for(let l=0;l<legs;l++){let rem=start,n=0;
+    while(rem>0&&n<300){let r=rem,bust=false;
+      for(let k=0;k<3;k++){const d=botDart(r,3-k,sig,dbl);n++;darts++;r-=d.v;
+        if(r<0||(dbl&&r===1)||(r===0&&dbl&&d.m!==2)){bust=true;break;}if(r===0)break;}
+      if(!bust){pts+=rem-r;rem=r;}}}
+  return pts/darts*3;
+}
+function botSigma(avg,start,dbl){
+  const key='ds.sig|'+avg+'|'+start+'|'+(dbl?1:0),c=store.get(key,null);if(c) return c;
+  let lo=1,hi=250;
+  for(let i=0;i<16;i++){const m=(lo+hi)/2;if(simAvg(m,400,start,dbl)>avg)lo=m;else hi=m;}
+  const sg=+((lo+hi)/2).toFixed(2);store.set(key,sg);return sg;
 }
 let aimMark=null;
 function maybeBot(){
   if(!G||G.phase!=='throw'||!curP().bot) return;
-  pullPending=false; // the human pulls darts while the bot "throws"
-  const tok=++botTok,p=curP();render();
-  const stepB=()=>{
+  pullPending=false; // the human pulls darts while the bot plays
+  const tok=++botTok,p=curP();aimMark=null;render();
+  // the whole visit at once: quick, but you still see all three darts and the total
+  setTimeout(()=>{
     if(tok!==botTok||!G) return;
-    const e=evalTurn();
-    if(e.done){announce(e);aimMark=null;render();setTimeout(()=>{if(tok===botTok)commitTurn();},1500);return;}
-    const t=botTarget(e.rem,3-G.turn.darts.length),[ax,ay]=aimPoint(t),s=p.bot.sigma;
-    aimMark=[ax,ay];render();
-    setTimeout(()=>{if(tok!==botTok)return;
-      const x=ax+gauss()*s,y=ay+gauss()*s;G.turn.darts.push({...scoreAt(x,y),x,y,src:'bot'});render();save();
-      setTimeout(stepB,750);},450);
-  };
-  setTimeout(stepB,800);
+    while(!evalTurn().done){const e=evalTurn();G.turn.darts.push(botDart(e.rem,3-G.turn.darts.length,p.bot.sigma,G.cfg.dbl));}
+    announce(evalTurn());render();save();
+    setTimeout(()=>{if(tok===botTok)commitTurn();},1400);
+  },450);
 }
 
 /* render */
@@ -908,7 +964,7 @@ function render(){
   const e=evalTurn(),p=curP();
   $('#players').innerHTML=G.players.map((q,i)=>{
     const act=i===G.cur,rem=act&&!e.bust?e.rem:q.rem,avg=q.darts?(q.pts/q.darts*3).toFixed(1):'–';
-    return `<div class="pc ${act?'act':''}"><div class="nm">${esc(q.name)}${q.bot?` <small>· Bot Ø${q.bot.avg}</small>`:''}</div>
+    return `<div class="pc ${act?'act':''}"><div class="nm">${esc(q.name)}${q.bot?` <small>· ${/bot/i.test(q.name)?'':'Bot '}Ø${q.bot.avg}</small>`:''}</div>
       <div class="rem">${rem}</div><div class="st">Ø ${avg} · Legs ${q.legs}</div>
       ${q.last!=null&&q.lastD?`<div class="ld" aria-label="Letzte Aufnahme">${[0,1,2].map(k=>`<span>${q.lastD[k]!=null?q.lastD[k]:'–'}</span>`).join('')}<b class="${q.last==='Bust'?'bu':''}">${q.last==='Bust'?'Bust':q.last}</b></div>`:''}</div>`;}).join('');
   $('#players .act')?.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -923,7 +979,7 @@ function render(){
   // status
   let st='';
   if(G.phase==='over') st='Spiel beendet';
-  else if(p.bot) st=`<b>${esc(p.name)}</b> wirft …`;
+  else if(p.bot) st=e.done?`<b>${esc(p.name)}</b> wirft ${e.bust?'<b>Bust</b>':e.out?'<b>Check!</b>':'<b>'+e.sum+'</b>'}`:`<b>${esc(p.name)}</b> wirft …`;
   else if(G.phase==='takeout') st=`<b>Pfeile ziehen</b> – geht danach automatisch weiter (oder „Weiter“)`;
   else if(G.phase==='done') st=`Aufnahme fertig – Pfeile antippen zum Korrigieren, dann <b>Weiter</b>`;
   else if(camActive()&&pullPending) st=`<b>${esc(p.name)}</b> ist dran – erst die alten Pfeile ziehen, dann werfen`;
@@ -933,7 +989,8 @@ function render(){
   // view
   const showCam=G.view==='cam'&&!p.bot&&SU.mode==='cam';
   $('#gameHost').style.display=showCam?'block':'none';$('#vboard').style.display=showCam?'none':'block';
-  $('#swap').textContent=G.view==='cam'?'Board zeigen':'Kamera zeigen';$('#swap').style.display=SU.mode==='cam'?'':'none';
+  $('#swap').innerHTML=G.view==='cam'?'◎<small>Board</small>':'📷<small>Kamera</small>';
+  $('#gInfo').textContent=`Leg ${G.leg} · ${G.cfg.start} ${G.cfg.dbl?'Double Out':'Single Out'}${G.cfg.legs>1?' · First to '+G.cfg.legs:''}`;$('#swap').style.display=SU.mode==='cam'?'':'none';$('.actions').classList.toggle('noswap',SU.mode!=='cam');
   $('#next').textContent=e.done?'Weiter ▶':'Aufnahme beenden';
   $('#next').disabled=$('#undo').disabled=$('#kp').disabled=!!p.bot;
   // board markers
@@ -989,7 +1046,7 @@ $('#wSetup').onclick=()=>{$('#winM').classList.remove('on');show('setup');render
 $('#wAgain').onclick=()=>{$('#winM').classList.remove('on');newGame();enterGame();};
 
 renderSetup();
-window.DS={hiFrom,frameFrom,findDart,ensureProc,get vp(){return vp},computeCal,detectBoard,boardSVG,scoreAt,route,sigmaFor,SIG,homog,apply,tipOf,largestBlob,cal,get G(){return G},S,det};
+window.DS={simAvg,botSigma,hiFrom,frameFrom,findDart,ensureProc,get vp(){return vp},computeCal,detectBoard,boardSVG,scoreAt,route,homog,apply,tipOf,largestBlob,cal,get G(){return G},S,det};
 }
 </script>
 </body>
