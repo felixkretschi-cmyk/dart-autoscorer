@@ -1,0 +1,713 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b0d0c">
+<title>Dart Autoscorer</title>
+<meta name="description" content="Dart-Autoscoring über die Handykamera: erkennt geworfene Pfeile, zählt 501 Double Out herunter und lässt dich gegen Bots mit einstellbarem Average spielen.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b0d0c;--panel:#161a18;--panel2:#1f2421;--line:#2c3330;--ink:#f4ecd8;--mute:#a7a091;--red:#e0313a;--green:#13a35c;--gold:#ffd23f;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,system-ui,-apple-system,sans-serif;-webkit-tap-highlight-color:transparent}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);overflow-x:clip}
+.scr{display:none;max-width:760px;margin:0 auto;padding:12px 14px 28px}
+.scr.on{display:block}
+h1{font:800 42px/1.05 'Barlow Condensed',sans-serif;margin:6px 0 6px}
+h2{font:800 24px/1.1 'Barlow Condensed',sans-serif;margin:22px 0 8px}
+p{margin:6px 0}
+small,.mute{color:var(--mute)}
+button{font:600 16px Barlow,system-ui,sans-serif;min-height:46px;border-radius:12px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);padding:0 14px;cursor:pointer;touch-action:manipulation}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+button:disabled{opacity:.45}
+.pri{background:var(--red);border-color:var(--red);color:#fff}
+.go{background:var(--green);border-color:var(--green);color:#fff}
+input,select{font:16px Barlow,system-ui,sans-serif;min-height:46px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 10px;width:100%}
+input[type=checkbox]{width:24px;min-height:24px;height:24px;accent-color:var(--green)}
+input[type=range]{padding:0;accent-color:var(--red)}
+label{display:block}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.row>button{flex:1 1 auto}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.chk{display:flex;align-items:center;gap:10px;min-height:46px}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:16px;align-items:center;background:var(--red);margin:-12px -14px 0;padding:22px 16px;color:#fff}
+.hero p{font-size:17px}
+.hero svg{width:100%;height:auto;filter:drop-shadow(0 8px 18px rgba(0,0,0,.45))}
+@media(max-width:520px){.hero{grid-template-columns:minmax(0,1fr)}.hero svg{max-width:240px;margin:0 auto;display:block}}
+.pl{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 46px;gap:8px;margin-bottom:8px}
+.pl button{padding:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-top:12px}
+.card ol{margin:6px 0;padding-left:20px}
+/* camera */
+.cam{position:relative;background:#000;border-radius:14px;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+.cam video{display:block;width:100%;height:auto;min-height:120px}
+.cam canvas.ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.cam .h{position:absolute;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;border:2px solid #fff;background:rgba(224,49,58,.28);display:none;align-items:center;justify-content:center;font:800 15px 'Barlow Condensed';color:#fff;touch-action:none;text-shadow:0 1px 2px #000}
+.cam .h::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;background:var(--gold);border-radius:50%}
+.cam .h span{position:absolute;top:-22px}
+.cam.calib .h{display:flex}
+.cam .loupe{position:absolute;width:130px;height:130px;border-radius:50%;border:3px solid var(--gold);display:none;top:8px;left:8px;pointer-events:none;background:#000}
+.cam .ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;color:var(--mute)}
+.cam.live .ph{display:none}
+/* game */
+#players{display:flex;gap:8px;overflow-x:auto;padding-bottom:2px}
+.pc{flex:1 0 128px;background:var(--panel);border-radius:14px;padding:8px 12px;border:2px solid var(--line)}
+.pc.act{border-color:var(--green);background:#10241a}
+.pc .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc .rem{font:800 52px/1 'Barlow Condensed',sans-serif}
+.pc .st{font-size:13px;color:var(--mute)}
+#view{margin-top:10px;position:relative}
+#vboard svg{width:100%;max-width:520px;display:block;margin:0 auto}
+#status{margin-top:8px;min-height:24px;color:var(--mute);text-align:center}
+#status b{color:var(--ink)}
+#turn{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.1fr);gap:8px;margin-top:8px}
+.slot{background:var(--panel);border:1px solid var(--line);border-radius:12px;min-height:64px;font:800 30px/1 'Barlow Condensed',sans-serif;color:var(--ink);padding:0}
+.slot.e{color:#4a524e}
+.slot.bust{border-color:var(--red);color:var(--red)}
+.sum{display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--ink);color:#111;border-radius:12px;font:800 34px/1 'Barlow Condensed',sans-serif}
+.sum small{font:600 12px Barlow;color:#555}
+.sum.bust{background:var(--red);color:#fff}.sum.bust small{color:#fff}
+#hint{text-align:center;margin-top:8px;min-height:26px;font:800 22px 'Barlow Condensed',sans-serif;color:var(--gold)}
+/* board */
+svg.board text{font:800 20px 'Barlow Condensed',sans-serif;fill:var(--ink);text-anchor:middle;dominant-baseline:central;pointer-events:none}
+svg.board .mk circle{fill:var(--gold);stroke:#000;stroke-width:2}
+svg.board .mk text{font-size:11px;fill:#000}
+svg.board .aim{fill:none;stroke:#fff;stroke-width:2;stroke-dasharray:4 3}
+/* modal */
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.72);display:none;align-items:flex-end;justify-content:center;z-index:20;padding:10px}
+.modal.on{display:flex}
+.sheet{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px;width:min(560px,100%);max-height:92vh;overflow:auto;margin-bottom:env(safe-area-inset-bottom)}
+.sheet h2{margin-top:0}
+.mult{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.mult button.on{background:var(--red);border-color:var(--red);color:#fff}
+.nums{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:8px}
+.nums button{padding:0;font:800 22px 'Barlow Condensed',sans-serif}
+table{border-collapse:collapse;width:100%;margin-top:8px}
+td,th{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}
+th{color:var(--mute);font-weight:600;font-size:14px}
+#toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:#111;padding:10px 16px;border-radius:12px;font-weight:600;display:none;z-index:30;max-width:90vw;text-align:center}
+.win{font:800 46px/1 'Barlow Condensed',sans-serif;color:var(--gold)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<!-- ============ SETUP ============ -->
+<section id="setup" class="scr on">
+  <div class="hero">
+    <div id="heroBoard"></div>
+    <div>
+      <h1>Dart Autoscorer</h1>
+      <p>Dein iPhone erkennt per Kamera, wo der Pfeil steckt, und zählt 501 automatisch herunter. Spiel allein oder gegen Bots mit festem Average.</p>
+    </div>
+  </div>
+
+  <div id="resumeBox" class="card" style="display:none">
+    <b>Offenes Spiel gefunden.</b>
+    <div class="row"><button class="go" id="resume">Spiel fortsetzen</button></div>
+  </div>
+
+  <h2>Spieler</h2>
+  <div id="plist"></div>
+  <div class="row"><button id="addP">+ Spieler</button><button id="addB">+ Bot</button></div>
+
+  <h2>Modus</h2>
+  <div class="grid3">
+    <label><small>Startpunkte</small><select id="sStart"><option>301</option><option selected>501</option><option>701</option></select></label>
+    <label><small>Finish</small><select id="sOut"><option value="1">Double Out</option><option value="0">Single Out</option></select></label>
+    <label><small>Legs</small><select id="sLegs"><option value="1">First to 1</option><option value="2">First to 2</option><option value="3">First to 3</option><option value="5">First to 5</option></select></label>
+  </div>
+
+  <h2>Scoring</h2>
+  <label><small>Eingabe</small><select id="sMode"><option value="cam">Kamera-Autoscoring</option><option value="man">Manuell (Board antippen / Tastatur)</option></select></label>
+  <label class="chk"><input type="checkbox" id="sSpeak" checked> Scores ansagen (Sprachausgabe)</label>
+
+  <div class="row"><button id="toCal">📷 Kamera einrichten</button><button class="pri" id="start">Spiel starten</button></div>
+
+  <div class="card">
+    <b>So stellst du das iPhone auf</b>
+    <ol>
+      <li>Stativ oder Halterung, <b>seitlich versetzt</b> (ca. 30–50° schräg) und etwas unterhalb oder oberhalb des Boards. Frontal von vorn verdeckt der Flight die Spitze.</li>
+      <li>Ganzes Board im Bild, möglichst groß. Das Handy danach nicht mehr bewegen.</li>
+      <li>Helles, gleichmäßiges Licht (Ringlicht ist ideal), keine flackernden Lampen.</li>
+      <li>Rückkamera nutzen, Bildschirm bleibt an.</li>
+      <li>Erkannte Würfe lassen sich jederzeit antippen und korrigieren.</li>
+    </ol>
+  </div>
+</section>
+
+<!-- ============ CALIBRATION ============ -->
+<section id="calib" class="scr">
+  <h1>Kamera einrichten</h1>
+  <p>Ziehe die vier Punkte auf die <b>Außenkante des Doppelrings</b>, jeweils mittig in den Segmenten <b>20, 6, 3 und 11</b>. Das gelbe Gitter muss danach genau auf dem Board liegen.</p>
+  <div id="calHost"></div>
+  <div class="row"><button id="camStart" class="go">Kamera starten</button><button id="calReset">Punkte zurücksetzen</button></div>
+  <h2>Erkennung</h2>
+  <div class="grid3">
+    <label><small>Pfeilspitze zeigt</small>
+      <select id="sTip"><option value="auto">Automatisch</option><option value="down">nach unten</option><option value="up">nach oben</option><option value="left">nach links</option><option value="right">nach rechts</option></select></label>
+    <label><small>Empfindlichkeit</small><input type="range" id="sThr" min="10" max="60" step="1"></label>
+    <label class="chk" style="align-self:end"><input type="checkbox" id="sDebug"> Debug</label>
+  </div>
+  <p class="mute" id="calInfo">Tipp: „Automatisch“ nimmt das schmalere Ende des Pfeils als Spitze. Wenn das bei deiner Kameraposition oft daneben liegt, stell die Richtung fest ein.</p>
+  <div class="row"><button id="calBack">Zurück</button><button class="pri" id="calDone">Fertig</button></div>
+</section>
+
+<!-- ============ GAME ============ -->
+<section id="game" class="scr">
+  <div id="players"></div>
+  <div id="view"><div id="gameHost"></div><div id="vboard"></div></div>
+  <div id="status"></div>
+  <div id="turn"></div>
+  <div id="hint"></div>
+  <div class="row">
+    <button id="undo">↶ Zurück</button>
+    <button id="kp">⌨︎ Eingabe</button>
+    <button id="swap">Board</button>
+    <button class="go" id="next">Weiter</button>
+  </div>
+  <div class="row"><button id="menuBtn">Menü</button></div>
+</section>
+
+<!-- camera box (moved between calib and game) -->
+<div id="camBox" class="cam">
+  <video id="video" playsinline muted autoplay></video>
+  <canvas class="ov" id="ov"></canvas>
+  <div class="ph">Kamera ist aus.<br>Tippe auf „Kamera starten“.</div>
+  <div class="h" data-i="0"><span>20</span></div>
+  <div class="h" data-i="1"><span>6</span></div>
+  <div class="h" data-i="2"><span>3</span></div>
+  <div class="h" data-i="3"><span>11</span></div>
+  <canvas class="loupe" id="loupe" width="260" height="260"></canvas>
+</div>
+
+<!-- keypad -->
+<div class="modal" id="pick"><div class="sheet">
+  <h2 id="pickT">Wurf eingeben</h2>
+  <div class="mult"><button data-m="1" class="on">Single</button><button data-m="2">Double</button><button data-m="3">Triple</button></div>
+  <div class="nums" id="nums"></div>
+  <div class="row"><button id="pDel">Löschen</button><button id="pCancel">Abbrechen</button></div>
+</div></div>
+
+<!-- menu -->
+<div class="modal" id="menu"><div class="sheet">
+  <h2>Menü</h2>
+  <div class="row"><button id="mCal">📷 Kamera neu kalibrieren</button></div>
+  <div class="row"><button id="mSetup">Spiel beenden &amp; zum Setup</button></div>
+  <div class="row"><button class="go" id="mClose">Schließen</button></div>
+</div></div>
+
+<!-- winner -->
+<div class="modal" id="winM"><div class="sheet">
+  <div class="win" id="winT"></div>
+  <table><thead><tr><th>Spieler</th><th>Legs</th><th>Ø 3 Darts</th><th>Darts</th></tr></thead><tbody id="winB"></tbody></table>
+  <div class="row"><button id="wUndo">↶ Letzten Wurf zurück</button></div>
+  <div class="row"><button id="wSetup">Setup</button><button class="pri" id="wAgain">Revanche</button></div>
+</div></div>
+
+<div id="toast"></div>
+
+<script>
+{
+'use strict';
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
+
+/* ================= Board geometry (mm, x right, y down) ================= */
+const ORDER=[20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5];
+const R={bull:6.35,outer:15.9,tIn:99,tOut:107,dIn:162,dOut:170};
+const mk=(n,m)=>({n,m,v:n*m,label:m===0?'Miss':n===25?(m===2?'Bull':'25'):(m===3?'T':m===2?'D':'')+n});
+const MISS=mk(0,0), T20=mk(20,3);
+function scoreAt(x,y){
+  const r=Math.hypot(x,y);
+  if(r<=R.bull) return mk(25,2);
+  if(r<=R.outer) return mk(25,1);
+  if(r>R.dOut) return MISS;
+  const a=((Math.atan2(x,-y)*180/Math.PI)+369)%360;
+  const n=ORDER[Math.floor(a/18)%20];
+  return mk(n, r>=R.tIn&&r<=R.tOut?3 : r>=R.dIn?2 : 1);
+}
+function aimPoint(t){
+  if(!t||t.m===0) return null;
+  if(t.n===25) return [0,0];
+  const a=ORDER.indexOf(t.n)*18*Math.PI/180, r=t.m===3?103:t.m===2?166:134;
+  return [r*Math.sin(a),-r*Math.cos(a)];
+}
+
+/* ================= Bots: skill model ================= */
+function gauss(){let u=0;while(!u)u=Math.random();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*Math.random())}
+const SIG=(()=>{ // sigma (mm) -> 3-dart average when aiming T20
+  const out=[],[ax,ay]=aimPoint(T20);let mn=1e9;
+  for(let s=1;s<=170;s+=1.5){let sum=0;const N=1600;for(let i=0;i<N;i++)sum+=scoreAt(ax+gauss()*s,ay+gauss()*s).v;mn=Math.min(mn,sum/N*3);out.push([s,mn]);}
+  return out;
+})();
+function sigmaFor(avg){
+  if(avg>=SIG[0][1]) return SIG[0][0];
+  for(let i=1;i<SIG.length;i++){const [s1,a1]=SIG[i-1],[s2,a2]=SIG[i];if(avg<=a1&&avg>=a2) return a1===a2?s1:s1+(a1-avg)/(a1-a2)*(s2-s1);}
+  return SIG[SIG.length-1][0];
+}
+const LEVELS=[[25,'Anfänger'],[40,'Hobby'],[55,'Kneipe'],[70,'Verein'],[85,'Liga'],[100,'Profi'],[110,'Weltklasse']];
+
+/* ================= Checkout routes ================= */
+const TG=[];for(let n=1;n<=20;n++)TG.push(mk(n,1),mk(n,3),mk(n,2));TG.push(mk(25,1),mk(25,2));
+const PREF=new Set([20,16,8,10,18,12,4]);
+const dcost=t=>0.8+(t.n===25?(t.m===2?3.5:3):t.m===1?1:t.m===3?3:PREF.has(t.n)?2.2:2.6);
+const memo=new Map();
+function route(rem,n,dbl){
+  if(n<=0||rem<1||(dbl&&rem<2)) return null;
+  const key=rem+'|'+n+'|'+(dbl?1:0);if(memo.has(key)) return memo.get(key);
+  let best=null;
+  for(const t of TG){
+    if(t.v>rem) continue;const c=dcost(t);
+    if(t.v===rem){if(!dbl||t.m===2){if(!best||c<best.c)best={c,list:[t]};}continue;}
+    if(n>1){const s=route(rem-t.v,n-1,dbl);if(s&&(!best||c+s.c<best.c))best={c:c+s.c,list:[t,...s.list]};}
+  }
+  memo.set(key,best);return best;
+}
+
+/* ================= Homography ================= */
+function homog(src,dst){ // maps src -> dst, 4 point pairs [[x,y],..]
+  const A=[],b=[];
+  for(let i=0;i<4;i++){const [x,y]=src[i],[u,v]=dst[i];
+    A.push([x,y,1,0,0,0,-u*x,-u*y]);b.push(u);A.push([0,0,0,x,y,1,-v*x,-v*y]);b.push(v);}
+  for(let c=0;c<8;c++){let p=c;for(let r=c+1;r<8;r++)if(Math.abs(A[r][c])>Math.abs(A[p][c]))p=r;
+    [A[c],A[p]]=[A[p],A[c]];[b[c],b[p]]=[b[p],b[c]];if(Math.abs(A[c][c])<1e-12) return null;
+    for(let r=0;r<8;r++){if(r===c)continue;const f=A[r][c]/A[c][c];if(!f)continue;for(let k=c;k<8;k++)A[r][k]-=f*A[c][k];b[r]-=f*b[c];}}
+  const h=b.map((v,i)=>v/A[i][i]);h.push(1);return h;
+}
+const apply=(h,x,y)=>{const w=h[6]*x+h[7]*y+h[8];return [(h[0]*x+h[1]*y+h[2])/w,(h[3]*x+h[4]*y+h[5])/w]};
+const BOARD_PTS=[[0,-R.dOut],[R.dOut,0],[0,R.dOut],[-R.dOut,0]];
+const DEF_PTS=[[.5,.2],[.72,.5],[.5,.8],[.28,.5]];
+let cal={pts:store.get('ds.cal',null)||DEF_PTS.map(p=>p.slice()),b2i:null,i2b:null,ok:false};
+function computeCal(){cal.b2i=homog(BOARD_PTS,cal.pts);cal.i2b=homog(cal.pts,BOARD_PTS);cal.ok=!!(cal.b2i&&cal.i2b);}
+computeCal();
+cal.saved=!!store.get('ds.cal',null);
+
+/* ================= Settings ================= */
+const S=Object.assign({thr:26,tip:'auto',debug:false},store.get('ds.set',{}));
+const saveS=()=>store.set('ds.set',S);
+
+/* ================= UI helpers ================= */
+let toastT;
+function toast(t,ms=2200){const el=$('#toast');el.textContent=t;el.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>el.style.display='none',ms);}
+function show(id){$$('.scr').forEach(s=>s.classList.toggle('on',s.id===id));screen=id;window.scrollTo(0,0);}
+let screen='setup';
+function speak(t){if(!SU.speak||!window.speechSynthesis)return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='de-DE';u.rate=1.05;speechSynthesis.speak(u);}catch(e){}}
+
+/* ================= Board SVG ================= */
+function boardSVG(id,markers){
+  const P=(r,a)=>{const t=a*Math.PI/180;return (r*Math.sin(t)).toFixed(2)+' '+(-r*Math.cos(t)).toFixed(2)};
+  const arc=(r0,r1,a0,a1)=>`M${P(r0,a0)}L${P(r1,a0)}A${r1} ${r1} 0 0 1 ${P(r1,a1)}L${P(r0,a1)}A${r0} ${r0} 0 0 0 ${P(r0,a0)}Z`;
+  let s=`<svg viewBox="-205 -205 410 410" class="board" ${id?`id="${id}"`:''} role="img" aria-label="Dartscheibe"><circle r="205" fill="#141414"/>`;
+  ORDER.forEach((n,i)=>{const a0=i*18-9,a1=i*18+9,sg=i%2?'#efe2c4':'#1b1b1b',rg=i%2?'#13a35c':'#e0313a';
+    s+=`<path d="${arc(R.outer,R.tIn,a0,a1)}" fill="${sg}"/><path d="${arc(R.tIn,R.tOut,a0,a1)}" fill="${rg}"/><path d="${arc(R.tOut,R.dIn,a0,a1)}" fill="${sg}"/><path d="${arc(R.dIn,R.dOut,a0,a1)}" fill="${rg}"/>`;
+    const [x,y]=P(188,i*18).split(' ');s+=`<text x="${x}" y="${y}">${n}</text>`;});
+  s+=`<circle r="${R.outer}" fill="#13a35c"/><circle r="${R.bull}" fill="#e0313a"/>`;
+  s+=`<g class="mk">${markers||''}</g></svg>`;return s;
+}
+$('#heroBoard').innerHTML=boardSVG('',`<circle cx="60" cy="-86" r="6"/><circle cx="-8" cy="-104" r="6"/><circle cx="14" cy="-99" r="6"/>`);
+$('#vboard').innerHTML=boardSVG('vb');
+const vb=$('#vb');
+
+/* ================= Setup ================= */
+const SU=Object.assign({players:[{name:'Du',bot:false},{name:'Bot',bot:true,avg:55}],start:501,dbl:true,legs:1,mode:'cam',speak:true},store.get('ds.setup',{}));
+function renderSetup(){
+  $('#plist').innerHTML=SU.players.map((p,i)=>`<div class="pl">
+    <input data-i="${i}" class="pn" value="${esc(p.name)}" aria-label="Name" maxlength="16">
+    ${p.bot?`<select data-i="${i}" class="pa" aria-label="Bot-Stärke">${LEVELS.map(([a,l])=>`<option value="${a}" ${a==p.avg?'selected':''}>Ø ${a} · ${l}</option>`).join('')}</select>`:'<div class="chk mute">Mensch</div>'}
+    <button data-i="${i}" class="pd" aria-label="Entfernen" ${SU.players.length<2?'disabled':''}>✕</button></div>`).join('');
+  $('#sStart').value=SU.start;$('#sOut').value=SU.dbl?'1':'0';$('#sLegs').value=SU.legs;$('#sMode').value=SU.mode;$('#sSpeak').checked=SU.speak;
+  $('#resumeBox').style.display=store.get('ds.game',null)?'block':'none';
+}
+function readSetup(){
+  SU.start=+$('#sStart').value;SU.dbl=$('#sOut').value==='1';SU.legs=+$('#sLegs').value;SU.mode=$('#sMode').value;SU.speak=$('#sSpeak').checked;
+  store.set('ds.setup',SU);
+}
+$('#plist').addEventListener('input',e=>{const i=+e.target.dataset.i;if(e.target.classList.contains('pn'))SU.players[i].name=e.target.value;if(e.target.classList.contains('pa')){SU.players[i].avg=+e.target.value;}store.set('ds.setup',SU);});
+$('#plist').addEventListener('click',e=>{const b=e.target.closest('.pd');if(!b)return;SU.players.splice(+b.dataset.i,1);renderSetup();store.set('ds.setup',SU);});
+$('#addP').onclick=()=>{if(SU.players.length>=6)return;SU.players.push({name:'Spieler '+(SU.players.length+1),bot:false});renderSetup();};
+$('#addB').onclick=()=>{if(SU.players.length>=6)return;SU.players.push({name:'Bot '+(SU.players.filter(p=>p.bot).length+1),bot:true,avg:70});renderSetup();};
+['#sStart','#sOut','#sLegs','#sMode','#sSpeak'].forEach(s=>$(s).addEventListener('change',readSetup));
+
+/* ================= Camera ================= */
+const video=$('#video'),camBox=$('#camBox'),ov=$('#ov'),octx=ov.getContext('2d'),loupe=$('#loupe'),lctx=loupe.getContext('2d');
+let stream=null;
+async function startCam(){
+  if(stream) return true;
+  if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){toast('Kamera braucht https:// – siehe Anleitung.',4000);return false;}
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});
+    video.srcObject=stream;await video.play().catch(()=>{});camBox.classList.add('live');
+    try{const tr=stream.getVideoTracks()[0];const cp=tr.getCapabilities?.()||{};
+      if(cp.focusMode?.includes('continuous'))tr.applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(()=>{});}catch(e){}
+    return true;
+  }catch(e){toast('Kein Kamerazugriff: '+(e.message||e.name),4000);return false;}
+}
+let wake=null;
+async function keepAwake(){try{if(navigator.wakeLock&&!wake){wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>wake=null);}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&screen!=='setup')keepAwake();});
+function placeCam(host){$(host).appendChild(camBox);video.play().catch(()=>{});}
+
+/* handles + loupe */
+const handles=$$('#camBox .h');
+function placeHandles(){handles.forEach((h,i)=>{h.style.left=cal.pts[i][0]*100+'%';h.style.top=cal.pts[i][1]*100+'%';});}
+let drag=null;
+handles.forEach(h=>{
+  h.addEventListener('pointerdown',e=>{e.preventDefault();h.setPointerCapture(e.pointerId);const i=+h.dataset.i;drag={i,sx:e.clientX,sy:e.clientY,p:cal.pts[i].slice()};});
+  h.addEventListener('pointermove',e=>{if(!drag)return;const r=camBox.getBoundingClientRect(),k=0.55;
+    cal.pts[drag.i]=[Math.min(1,Math.max(0,drag.p[0]+(e.clientX-drag.sx)/r.width*k)),Math.min(1,Math.max(0,drag.p[1]+(e.clientY-drag.sy)/r.height*k))];
+    computeCal();placeHandles();});
+  const end=()=>{if(drag){drag=null;loupe.style.display='none';}};
+  h.addEventListener('pointerup',end);h.addEventListener('pointercancel',end);
+});
+function drawLoupe(){
+  if(!drag||!video.videoWidth){loupe.style.display='none';return;}
+  const [nx,ny]=cal.pts[drag.i],vw=video.videoWidth,vh=video.videoHeight,src=70;
+  loupe.style.display='block';
+  if(nx<.4&&ny<.4){loupe.style.left='auto';loupe.style.right='8px';}else{loupe.style.right='auto';loupe.style.left='8px';}
+  lctx.drawImage(video,nx*vw-src/2,ny*vh-src/2,src,src,0,0,260,260);
+  // board grid inside loupe
+  const toL=(bx,by)=>{const [u,v]=apply(cal.b2i,bx,by);return [((u*vw)-(nx*vw-src/2))*260/src,((v*vh)-(ny*vh-src/2))*260/src];};
+  lctx.strokeStyle='rgba(255,210,63,.85)';lctx.lineWidth=2;
+  for(const r of [R.dOut,R.dIn]){lctx.beginPath();for(let k=0;k<=96;k++){const a=k/96*2*Math.PI;const [x,y]=toL(r*Math.sin(a),-r*Math.cos(a));k?lctx.lineTo(x,y):lctx.moveTo(x,y);}lctx.stroke();}
+  lctx.strokeStyle='#fff';lctx.lineWidth=1.5;lctx.beginPath();lctx.moveTo(130,100);lctx.lineTo(130,160);lctx.moveTo(100,130);lctx.lineTo(160,130);lctx.stroke();
+}
+
+/* overlay */
+function drawOverlay(){
+  const cw=video.clientWidth,ch=video.clientHeight;if(!cw||!ch) return;
+  const dpr=window.devicePixelRatio||1;
+  if(ov.width!==Math.round(cw*dpr)||ov.height!==Math.round(ch*dpr)){ov.width=Math.round(cw*dpr);ov.height=Math.round(ch*dpr);}
+  octx.setTransform(dpr,0,0,dpr,0,0);octx.clearRect(0,0,cw,ch);
+  if(!cal.ok) return;
+  const calMode=camBox.classList.contains('calib');
+  const P=(x,y)=>{const [u,v]=apply(cal.b2i,x,y);return [u*cw,v*ch]};
+  octx.lineWidth=calMode?1.6:1;octx.strokeStyle=calMode?'rgba(255,210,63,.95)':'rgba(255,255,255,.35)';
+  for(const r of [R.dOut,R.dIn,R.tOut,R.tIn,R.outer,R.bull]){octx.beginPath();for(let k=0;k<=72;k++){const a=k/72*2*Math.PI;const [x,y]=P(r*Math.sin(a),-r*Math.cos(a));k?octx.lineTo(x,y):octx.moveTo(x,y);}octx.stroke();}
+  octx.beginPath();for(let i=0;i<20;i++){const a=(i*18+9)*Math.PI/180,s=Math.sin(a),c=-Math.cos(a);const [x1,y1]=P(R.outer*s,R.outer*c),[x2,y2]=P(R.dOut*s,R.dOut*c);octx.moveTo(x1,y1);octx.lineTo(x2,y2);}octx.stroke();
+  if(calMode){octx.fillStyle='rgba(255,210,63,.95)';octx.font='700 13px Barlow,sans-serif';octx.textAlign='center';octx.textBaseline='middle';
+    ORDER.forEach((n,i)=>{const a=i*18*Math.PI/180;const [x,y]=P(190*Math.sin(a),-190*Math.cos(a));octx.fillText(n,x,y);});}
+  const now=performance.now();
+  if(lastBlob&&now-lastBlob.t<(S.debug?6000:2500)){
+    const sx=cw/lastBlob.W,sy=ch/lastBlob.H;
+    if(S.debug){octx.fillStyle='rgba(0,200,255,.45)';for(const k of lastBlob.pix)octx.fillRect((k%lastBlob.W)*sx,((k/lastBlob.W)|0)*sy,sx,sy);
+      if(lastBlob.ends){octx.fillStyle='#f0f';for(const e of lastBlob.ends){octx.beginPath();octx.arc((e.x+.5)*sx,(e.y+.5)*sy,4,0,7);octx.fill();}}}
+    octx.strokeStyle='#ffd23f';octx.lineWidth=2.5;octx.beginPath();octx.arc((lastBlob.tip.x+.5)*sx,(lastBlob.tip.y+.5)*sy,12,0,7);octx.stroke();
+  }
+  if(G&&screen==='game'){
+    octx.font='800 14px "Barlow Condensed",sans-serif';octx.textAlign='center';octx.textBaseline='middle';
+    G.turn.darts.forEach((d,i)=>{const p=d.x!=null?[d.x,d.y]:aimPoint(d);if(!p)return;const [x,y]=P(p[0],p[1]);
+      octx.fillStyle='#ffd23f';octx.strokeStyle='#000';octx.lineWidth=2;octx.beginPath();octx.arc(x,y,6,0,7);octx.fill();octx.stroke();
+      octx.fillStyle='#000';octx.fillRect(x+9,y-9,d.label.length*8+8,18);octx.fillStyle='#ffd23f';octx.fillText(d.label,x+13+d.label.length*4,y);});
+  }
+  if(S.debug&&screen!=='setup'){octx.fillStyle='rgba(0,0,0,.6)';octx.fillRect(0,ch-22,cw,22);octx.fillStyle='#fff';octx.font='12px monospace';octx.textAlign='left';octx.textBaseline='middle';
+    octx.fillText(`state:${det.state} motion:${det.m} change:${det.c} mask:${maskN} thr:${S.thr}${pullPending?' pull':''}`,6,ch-11);}
+}
+
+/* ================= Detection ================= */
+const PW=320;let PH=0;const pcv=document.createElement('canvas');let pctx=null;
+let ref=null,prev=null,mask=null,maskN=0,maskKey='',lastBlob=null;
+// true when a turn was closed with "Weiter" while its darts are still in the board:
+// the next big change is the player pulling them out, not a new throw.
+let pullPending=false;
+const det={state:'watch',stable:0,peak:0,quiet:0,m:0,c:0};
+function ensureProc(){
+  const vw=video.videoWidth,vh=video.videoHeight;if(!vw||!vh) return false;
+  const ph=Math.round(PW*vh/vw);
+  if(ph!==PH||!pctx){PH=ph;pcv.width=PW;pcv.height=PH;pctx=pcv.getContext('2d',{willReadFrequently:true});ref=prev=null;maskKey='';}
+  const k=PH+'|'+cal.pts.join();if(k!==maskKey){buildMask();maskKey=k;}
+  return true;
+}
+function buildMask(){
+  mask=new Uint8Array(PW*PH);maskN=0;
+  for(let y=0;y<PH;y++)for(let x=0;x<PW;x++){const [bx,by]=apply(cal.i2b,(x+.5)/PW,(y+.5)/PH);if(Math.hypot(bx,by)<230){mask[y*PW+x]=1;maskN++;}}
+}
+function grab(){
+  pctx.drawImage(video,0,0,PW,PH);const d=pctx.getImageData(0,0,PW,PH).data;const g=new Uint8Array(PW*PH);
+  for(let i=0,j=0;i<g.length;i++,j+=4)g[i]=(d[j]*77+d[j+1]*150+d[j+2]*29)>>8;return g;
+}
+function diffBin(a,b,thr,wantBin){
+  let sa=0,sb=0;for(let i=0;i<a.length;i++)if(mask[i]){sa+=a[i];sb+=b[i];}
+  const off=maskN?(sa-sb)/maskN:0,bin=wantBin?new Uint8Array(a.length):null;let c=0;
+  for(let i=0;i<a.length;i++)if(mask[i]&&Math.abs(a[i]-b[i]-off)>thr){c++;if(bin)bin[i]=1;}
+  return {bin,c};
+}
+function largestBlob(bin,W,H){
+  const dl=new Uint8Array(W*H);
+  for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){const i=y*W+x;if(bin[i]){dl[i-W-1]=dl[i-W]=dl[i-W+1]=dl[i-1]=dl[i]=dl[i+1]=dl[i+W-1]=dl[i+W]=dl[i+W+1]=1;}}
+  const lab=new Uint8Array(W*H),st=[];let best=null;
+  for(let i=0;i<W*H;i++){if(!dl[i]||lab[i])continue;const pix=[];lab[i]=1;st.push(i);
+    while(st.length){const k=st.pop();if(bin[k])pix.push(k);const x=k%W,y=(k/W)|0;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=W||ny>=H)continue;const j=ny*W+nx;if(dl[j]&&!lab[j]){lab[j]=1;st.push(j);}}}
+    if(!best||pix.length>best.length)best=pix;}
+  return best;
+}
+function tipOf(pix,W,mode){
+  const n=pix.length,X=new Float32Array(n),Y=new Float32Array(n);let mx=0,my=0;
+  for(let i=0;i<n;i++){X[i]=pix[i]%W;Y[i]=(pix[i]/W)|0;mx+=X[i];my+=Y[i];}mx/=n;my/=n;
+  let sxx=0,syy=0,sxy=0;for(let i=0;i<n;i++){const dx=X[i]-mx,dy=Y[i]-my;sxx+=dx*dx;syy+=dy*dy;sxy+=dx*dy;}
+  const th=0.5*Math.atan2(2*sxy,sxx-syy),vx=Math.cos(th),vy=Math.sin(th);
+  const T=new Float32Array(n),Sp=new Float32Array(n);let tmin=1e9,tmax=-1e9;
+  for(let i=0;i<n;i++){const dx=X[i]-mx,dy=Y[i]-my;T[i]=dx*vx+dy*vy;Sp[i]=-dx*vy+dy*vx;if(T[i]<tmin)tmin=T[i];if(T[i]>tmax)tmax=T[i];}
+  const L=tmax-tmin;if(L<5) return {x:mx,y:my,ends:[]};
+  const spread=lo=>{let c=0,s=0,s2=0;for(let i=0;i<n;i++)if(lo?T[i]<tmin+.22*L:T[i]>tmax-.22*L){c++;s+=Sp[i];s2+=Sp[i]*Sp[i];}return c?Math.sqrt(Math.max(0,s2/c-(s/c)**2)):0;};
+  const endPt=lo=>{const lim=Math.max(1.5,.035*L);let c=0,x=0,y=0;for(let i=0;i<n;i++)if(lo?T[i]<tmin+lim:T[i]>tmax-lim){c++;x+=X[i];y+=Y[i];}return {x:x/c,y:y/c};};
+  const A=endPt(true),B=endPt(false);let lo;
+  switch(mode){case'down':lo=A.y>B.y;break;case'up':lo=A.y<B.y;break;case'left':lo=A.x<B.x;break;case'right':lo=A.x>B.x;break;default:lo=spread(true)<spread(false);}
+  const t=lo?A:B;return {x:t.x,y:t.y,ends:[A,B]};
+}
+function detecting(){
+  return screen==='game'&&G&&SU.mode==='cam'&&G.view==='cam'&&stream&&cal.ok&&!curP().bot&&(G.phase==='throw'||G.phase==='takeout')&&!$('.modal.on');
+}
+function step(){
+  if(!ensureProc()) return;
+  const cur=grab();
+  if(!ref||!prev){ref=cur;prev=cur;det.state='watch';return;}
+  const mThr=Math.max(18,maskN*.0009),m=diffBin(cur,prev,S.thr).c;prev=cur;det.m=m;
+  if(det.state==='watch'){
+    if(m>mThr){det.state='moving';det.stable=0;det.peak=m;return;}
+    if(++det.quiet>8){det.quiet=0;const c=diffBin(cur,ref,S.thr).c;det.c=c;if(c<Math.max(8,maskN*.0008))ref=cur;else if(c>Math.max(15,maskN*.0012)){det.peak=0;evaluate(cur);}}
+    return;
+  }
+  det.peak=Math.max(det.peak,m);
+  if(m>mThr){det.stable=0;return;}
+  if(++det.stable<4) return;
+  det.state='watch';evaluate(cur);
+}
+function evaluate(cur){
+  const {bin,c}=diffBin(cur,ref,S.thr,true);det.c=c;
+  const minD=Math.max(15,maskN*.0012),maxD=maskN*.16,big=maskN*.22;
+  if(G.phase==='takeout'){if(c>minD||det.peak>big){ref=cur;commitTurn();}return;}
+  if(pullPending&&(c>minD||det.peak>big)){pullPending=false;ref=cur;lastBlob=null;render();return;}
+  if(det.peak>big||c>maxD){ref=cur;toast('Große Bewegung – Referenz neu gesetzt');return;}
+  if(c<minD) return;
+  const blob=largestBlob(bin,PW,PH);
+  if(!blob||blob.length<minD*.5){ref=cur;return;}
+  const tip=tipOf(blob,PW,S.tip);
+  const [bx,by]=apply(cal.i2b,(tip.x+.5)/PW,(tip.y+.5)/PH);
+  const s=scoreAt(bx,by);
+  lastBlob={pix:blob,tip,ends:tip.ends,t:performance.now(),W:PW,H:PH};
+  ref=cur;
+  addDart({...s,x:bx,y:by,src:'cam'});
+}
+let lastT=0;
+function loop(ts){
+  requestAnimationFrame(loop);
+  if(!stream||video.readyState<2) return;
+  drawLoupe();
+  if(ts-lastT<80) return;lastT=ts;
+  if(detecting()) step(); else {ref=null;prev=null;det.state='watch';}
+  drawOverlay();
+}
+requestAnimationFrame(loop);
+
+/* ================= Calibration screen ================= */
+function openCal(back){
+  calBack=back;placeCam('#calHost');camBox.classList.add('calib');placeHandles();
+  $('#sTip').value=S.tip;$('#sThr').value=60+10-S.thr;$('#sDebug').checked=S.debug;
+  show('calib');startCam();keepAwake();
+}
+let calBack='setup';
+$('#camStart').onclick=()=>startCam();
+$('#calReset').onclick=()=>{cal.pts=DEF_PTS.map(p=>p.slice());computeCal();placeHandles();};
+$('#sTip').onchange=e=>{S.tip=e.target.value;saveS();};
+$('#sThr').oninput=e=>{S.thr=60+10-(+e.target.value);saveS();};
+$('#sDebug').onchange=e=>{S.debug=e.target.checked;saveS();};
+$('#calBack').onclick=()=>leaveCal();
+$('#calDone').onclick=()=>{store.set('ds.cal',cal.pts);cal.saved=true;toast('Kalibrierung gespeichert');leaveCal();};
+function leaveCal(){camBox.classList.remove('calib');if(calBack==='game'){placeCam('#gameHost');show('game');render();}else{show('setup');renderSetup();}}
+$('#toCal').onclick=()=>{readSetup();openCal('setup');};
+
+/* ================= Game ================= */
+let G=null,U=[],botTok=0;
+const curP=()=>G.players[G.cur];
+function newGame(){
+  readSetup();
+  G={cfg:{start:SU.start,dbl:SU.dbl,legs:SU.legs},view:SU.mode==='cam'?'cam':'board',
+     players:SU.players.map(p=>({name:(p.name||'Spieler').trim()||'Spieler',bot:p.bot?{avg:p.avg,sigma:sigmaFor(p.avg)}:null,legs:0,rem:SU.start,pts:0,darts:0,last:null,best:0})),
+     cur:0,starter:0,turn:{darts:[]},phase:'throw',leg:1};
+  U=[];pullPending=false;
+}
+async function enterGame(){
+  if(SU.mode==='cam'){
+    if(!cal.saved){toast('Bitte zuerst die Kamera einrichten.');openCal('game');return;}
+    const ok=await startCam();if(!ok){G.view='board';}
+  }
+  placeCam('#gameHost');show('game');keepAwake();speak('');render();save();maybeBot();
+}
+$('#start').onclick=()=>{newGame();enterGame();};
+$('#resume').onclick=()=>{G=store.get('ds.game',null);if(!G)return;U=[];pullPending=false;readSetup();enterGame();};
+
+function evalTurn(){
+  const p=curP();let rem=p.rem,bust=false,out=false,used=0;
+  for(const d of G.turn.darts){used++;rem-=d.v;
+    if(rem<0||(G.cfg.dbl&&rem===1)||(rem===0&&G.cfg.dbl&&d.m!==2)){bust=true;break;}
+    if(rem===0){out=true;break;}}
+  return {sum:p.rem-rem,rem,bust,out,used,done:bust||out||G.turn.darts.length>=3};
+}
+const snap=()=>{U.push(JSON.stringify(G));if(U.length>300)U.shift();};
+function addDart(d){
+  if(!G||G.phase!=='throw'||curP().bot) return;
+  snap();pullPending=false;G.turn.darts.push(d);afterChange();
+}
+function setDart(i,d){
+  snap();if(d)G.turn.darts[i]=d;else G.turn.darts.splice(i,1);
+  if(G.phase==='done'||G.phase==='takeout')G.phase='throw';afterChange();
+}
+function afterChange(){
+  const e=evalTurn();
+  if(e.done){if(G.phase==='throw'){G.phase=camActive()?'takeout':'done';announce(e);}}
+  else G.phase='throw';
+  render();save();
+}
+const camActive=()=>SU.mode==='cam'&&!!stream&&cal.ok&&G.view==='cam';
+function announce(e){speak(e.out?'Game shot!':e.bust?'No score':String(e.sum));}
+function commitTurn(noSnap){
+  if(!G||G.phase==='over') return;
+  if(!noSnap)snap();
+  const p=curP(),e=evalTurn();
+  p.darts+=e.used;if(!e.bust){p.pts+=e.sum;p.rem=e.rem;p.best=Math.max(p.best||0,e.sum);}
+  p.last=e.bust?'Bust':e.sum;
+  G.turn={darts:[]};G.phase='throw';ref=null;lastBlob=null;
+  if(e.out){p.legs++;
+    if(p.legs>=G.cfg.legs){G.phase='over';render();save();store.del('ds.game');showWin(p);return;}
+    toast(`${p.name} gewinnt das Leg!`,2600);G.players.forEach(q=>{q.rem=G.cfg.start;q.last=null;});G.starter=(G.starter+1)%G.players.length;G.cur=G.starter;G.leg++;
+  } else G.cur=(G.cur+1)%G.players.length;
+  render();save();maybeBot();
+}
+function nextBtn(){
+  if(!G||curP().bot||G.phase==='over') return;
+  // darts still stuck in the board? then the next camera change is the pull-out
+  const pull=camActive()&&G.turn.darts.length>0;
+  snap(); // undo goes back to the turn as it was, before the misses were filled in
+  while(G.turn.darts.length<3&&!evalTurn().done)G.turn.darts.push({...MISS});
+  pullPending=pull; // maybeBot() clears it again if a bot is next
+  commitTurn(true);
+}
+function undo(){
+  if(!U.length){toast('Nichts zum Zurücknehmen');return;}
+  botTok++;pullPending=false;
+  do{G=JSON.parse(U.pop());}while(U.length&&G.players[G.cur].bot);
+  if(G.players[G.cur].bot){G.turn={darts:[]};G.phase='throw';}
+  $('#winM').classList.remove('on');ref=null;lastBlob=null;render();save();maybeBot();
+}
+function save(){if(G&&G.phase!=='over')store.set('ds.game',G);}
+
+/* bots */
+function botTarget(rem,left){
+  const dbl=G.cfg.dbl;const r=route(rem,left,dbl)||(rem<=170?route(rem,3,dbl):null);
+  return r?r.list[0]:T20;
+}
+let aimMark=null;
+function maybeBot(){
+  if(!G||G.phase!=='throw'||!curP().bot) return;
+  pullPending=false; // the human pulls darts while the bot "throws"
+  const tok=++botTok,p=curP();render();
+  const stepB=()=>{
+    if(tok!==botTok||!G) return;
+    const e=evalTurn();
+    if(e.done){announce(e);aimMark=null;render();setTimeout(()=>{if(tok===botTok)commitTurn();},1500);return;}
+    const t=botTarget(e.rem,3-G.turn.darts.length),[ax,ay]=aimPoint(t),s=p.bot.sigma;
+    aimMark=[ax,ay];render();
+    setTimeout(()=>{if(tok!==botTok)return;
+      const x=ax+gauss()*s,y=ay+gauss()*s;G.turn.darts.push({...scoreAt(x,y),x,y,src:'bot'});render();save();
+      setTimeout(stepB,750);},450);
+  };
+  setTimeout(stepB,800);
+}
+
+/* render */
+function render(){
+  if(!G) return;
+  const e=evalTurn(),p=curP();
+  $('#players').innerHTML=G.players.map((q,i)=>{
+    const act=i===G.cur,rem=act&&!e.bust?e.rem:q.rem,avg=q.darts?(q.pts/q.darts*3).toFixed(1):'–';
+    return `<div class="pc ${act?'act':''}"><div class="nm">${esc(q.name)}${q.bot?` <small>· Bot Ø${q.bot.avg}</small>`:''}</div>
+      <div class="rem">${rem}</div><div class="st">Ø ${avg} · Legs ${q.legs}${q.last!=null?` · zuletzt ${q.last}`:''}</div></div>`;}).join('');
+  $('#players .act')?.scrollIntoView({block:'nearest',inline:'nearest'});
+  const lastIdx=e.bust?e.used-1:-1;
+  let t='';for(let i=0;i<3;i++){const d=G.turn.darts[i];t+=`<button class="slot ${d?'':'e'} ${i===lastIdx?'bust':''}" data-i="${i}" aria-label="Pfeil ${i+1}">${d?esc(d.label):'·'}</button>`;}
+  t+=`<div class="sum ${e.bust?'bust':''}">${e.bust?'BUST':e.sum}<small>${e.out?'CHECK!':'Aufnahme'}</small></div>`;
+  $('#turn').innerHTML=t;
+  // hint
+  let hint='';
+  if(!e.done&&!p.bot){const r=route(e.rem,3-G.turn.darts.length,G.cfg.dbl);if(r&&e.rem<=170)hint='Checkout: '+r.list.map(x=>x.label).join(' · ');}
+  $('#hint').textContent=hint;
+  // status
+  let st='';
+  if(G.phase==='over') st='Spiel beendet';
+  else if(p.bot) st=`<b>${esc(p.name)}</b> wirft …`;
+  else if(G.phase==='takeout') st=`<b>Pfeile ziehen</b> – geht danach automatisch weiter (oder „Weiter“)`;
+  else if(G.phase==='done') st=`Aufnahme fertig – Pfeile antippen zum Korrigieren, dann <b>Weiter</b>`;
+  else if(camActive()&&pullPending) st=`<b>${esc(p.name)}</b> ist dran – erst die alten Pfeile ziehen, dann werfen`;
+  else if(camActive()) st=`<b>${esc(p.name)}</b> ist dran – Kamera wartet auf Pfeil ${G.turn.darts.length+1}/3`;
+  else st=`<b>${esc(p.name)}</b> ist dran – Board antippen oder „Eingabe“`;
+  $('#status').innerHTML=st;
+  // view
+  const showCam=G.view==='cam'&&!p.bot&&SU.mode==='cam';
+  $('#gameHost').style.display=showCam?'block':'none';$('#vboard').style.display=showCam?'none':'block';
+  $('#swap').textContent=G.view==='cam'?'Board zeigen':'Kamera zeigen';$('#swap').style.display=SU.mode==='cam'?'':'none';
+  $('#next').textContent=e.done?'Weiter ▶':'Aufnahme beenden';
+  $('#next').disabled=$('#undo').disabled=$('#kp').disabled=!!p.bot;
+  // board markers
+  let m='';
+  if(p.bot&&aimMark)m+=`<circle class="aim" cx="${aimMark[0]}" cy="${aimMark[1]}" r="14"/>`;
+  G.turn.darts.forEach((d,i)=>{const q=d.x!=null?[d.x,d.y]:aimPoint(d);if(!q)return;m+=`<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" r="7"/><text x="${q[0].toFixed(1)}" y="${q[1].toFixed(1)}">${i+1}</text>`;});
+  vb.querySelector('.mk').innerHTML=m;
+}
+
+/* game controls */
+$('#turn').addEventListener('click',e=>{const b=e.target.closest('.slot');if(!b||!G||curP().bot||G.phase==='over')return;const i=+b.dataset.i;
+  if(i>G.turn.darts.length)return;
+  if(i===G.turn.darts.length&&G.phase!=='throw'){toast('Aufnahme ist fertig – tippe einen Pfeil an zum Korrigieren');return;}
+  openPick(i<G.turn.darts.length?i:null);});
+$('#next').onclick=nextBtn;
+$('#undo').onclick=undo;
+$('#kp').onclick=()=>{if(G.phase==='throw')openPick(null);else toast('Aufnahme ist fertig – tippe einen Pfeil an zum Korrigieren');};
+$('#swap').onclick=()=>{G.view=G.view==='cam'?'board':'cam';if(G.view==='cam'&&!stream)startCam();if(G.phase==='done'&&camActive())G.phase='takeout';if(G.phase==='takeout'&&!camActive())G.phase='done';render();save();};
+vb.addEventListener('click',e=>{
+  if(!G||curP().bot||G.phase!=='throw')return;
+  const pt=vb.createSVGPoint();pt.x=e.clientX;pt.y=e.clientY;const q=pt.matrixTransform(vb.getScreenCTM().inverse());
+  addDart({...scoreAt(q.x,q.y),x:q.x,y:q.y,src:'tap'});
+});
+$('#menuBtn').onclick=()=>$('#menu').classList.add('on');
+$('#mClose').onclick=()=>$('#menu').classList.remove('on');
+$('#mCal').onclick=()=>{$('#menu').classList.remove('on');openCal('game');};
+$('#mSetup').onclick=()=>{$('#menu').classList.remove('on');botTok++;show('setup');renderSetup();};
+
+/* keypad */
+let pickIdx=null,pickM=1;
+$('#nums').innerHTML=[...Array(20)].map((_,i)=>`<button data-n="${i+1}">${i+1}</button>`).join('')+'<button data-n="25">25</button><button data-n="50">Bull</button><button data-n="0" style="grid-column:span 3">Miss</button>';
+function openPick(i){pickIdx=i;pickM=1;$$('.mult button').forEach(b=>b.classList.toggle('on',b.dataset.m==='1'));
+  $('#pickT').textContent=i==null?`Pfeil ${G.turn.darts.length+1} eingeben`:`Pfeil ${i+1} korrigieren (${G.turn.darts[i].label})`;
+  $('#pDel').style.display=i==null?'none':'';$('#pick').classList.add('on');}
+$$('.mult button').forEach(b=>b.onclick=()=>{pickM=+b.dataset.m;$$('.mult button').forEach(x=>x.classList.toggle('on',x===b));});
+$('#nums').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const n=+b.dataset.n;
+  const d=n===0?{...MISS}:n===50?mk(25,2):n===25?mk(25,1):mk(n,pickM);
+  $('#pick').classList.remove('on');
+  if(pickIdx==null)addDart({...d,src:'key'});else setDart(pickIdx,{...d,src:'key'});});
+$('#pDel').onclick=()=>{$('#pick').classList.remove('on');if(pickIdx!=null)setDart(pickIdx,null);};
+$('#pCancel').onclick=()=>$('#pick').classList.remove('on');
+
+/* winner */
+function showWin(p){
+  $('#winT').textContent=`🏆 ${p.name} gewinnt!`;
+  $('#winB').innerHTML=G.players.map(q=>`<tr><td>${esc(q.name)}</td><td>${q.legs}</td><td>${q.darts?(q.pts/q.darts*3).toFixed(1):'–'}</td><td>${q.darts}</td></tr>`).join('');
+  $('#winM').classList.add('on');speak(`Game shot. ${p.name} gewinnt.`);
+}
+$('#wUndo').onclick=()=>{$('#winM').classList.remove('on');undo();};
+$('#wSetup').onclick=()=>{$('#winM').classList.remove('on');show('setup');renderSetup();};
+$('#wAgain').onclick=()=>{$('#winM').classList.remove('on');newGame();enterGame();};
+
+renderSetup();
+window.DS={scoreAt,route,sigmaFor,SIG,homog,apply,tipOf,largestBlob,cal,get G(){return G},S,det};
+}
+</script>
+</body>
+</html>
