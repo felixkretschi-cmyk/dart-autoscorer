@@ -66,7 +66,21 @@ label{display:block}
 #status{margin-top:8px;min-height:24px;color:var(--mute);text-align:center}
 #status b{color:var(--ink)}
 #turn{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.1fr);gap:8px;margin-top:8px}
-.slot{background:var(--panel);border:1px solid var(--line);border-radius:12px;min-height:64px;font:800 30px/1 'Barlow Condensed',sans-serif;color:var(--ink);padding:0}
+.slot{background:var(--panel);border:1px solid var(--line);border-radius:12px;min-height:72px;font:800 38px/1 'Barlow Condensed',sans-serif;color:var(--ink);padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.slot small{font:600 13px Barlow,sans-serif;color:var(--mute)}
+.slot.cam{border-color:#3a5a48}
+.ld{display:flex;gap:4px;margin-top:4px}
+.ld span{flex:1;background:var(--panel2);border-radius:8px;text-align:center;font:800 20px/1.5 'Barlow Condensed',sans-serif}
+.ld b{flex:1.2;text-align:center;font:800 20px/1.5 'Barlow Condensed',sans-serif;color:var(--gold)}
+.ld .bu{color:var(--red)}
+#hist{margin-top:14px}
+#hist h2{margin:0 0 6px;font-size:20px}
+.hr{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,minmax(0,46px)) minmax(0,56px);gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.hr .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hr .d{background:var(--panel);border-radius:8px;text-align:center;font:800 22px/1.1 'Barlow Condensed',sans-serif;padding:3px 0}
+.hr .d small{display:block;font:600 11px Barlow,sans-serif;color:var(--mute)}
+.hr .s{text-align:right;font:800 24px 'Barlow Condensed',sans-serif}
+.hr .s.bu{color:var(--red);font-size:18px}
 .slot.e{color:#4a524e}
 .slot.bust{border-color:var(--red);color:var(--red)}
 .sum{display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--ink);color:#111;border-radius:12px;font:800 34px/1 'Barlow Condensed',sans-serif}
@@ -174,6 +188,7 @@ th{color:var(--mute);font-weight:600;font-size:14px}
     <button class="go" id="next">Weiter</button>
   </div>
   <div class="row"><button id="menuBtn">Menü</button></div>
+  <div id="hist"></div>
 </section>
 
 <!-- camera box (moved between calib and game) -->
@@ -292,7 +307,7 @@ computeCal();
 cal.saved=!!store.get('ds.cal',null);
 
 /* ================= Settings ================= */
-const S=Object.assign({thr:26,tip:'auto',debug:false},store.get('ds.set',{}));
+const S=Object.assign({thr:26,tip:'auto',debug:false,rot:0},store.get('ds.set',{}));
 const saveS=()=>store.set('ds.set',S);
 
 /* ================= UI helpers ================= */
@@ -413,33 +428,83 @@ function drawOverlay(){
     octx.fillText(`state:${det.state} motion:${det.m} change:${det.c} mask:${maskN} thr:${S.thr}${pullPending?' pull':''}`,6,ch-11);}
 }
 
-/* ================= Detection ================= */
-const PW=320;let PH=0;const pcv=document.createElement('canvas');let pctx=null;
-let ref=null,prev=null,mask=null,maskN=0,maskKey='',lastBlob=null;
+/* ================= Detection =================
+   Frames are compared in colour (a silver tip on a red triple barely changes brightness).
+   The tip is the end of the dart nearest to the vanishing point of the board normal:
+   everything that sticks out towards the camera is drawn away from that point, so this
+   works for any oblique phone position. The faint steel tip is then traced along the
+   dart's axis with a lower threshold, so the entry point is not taken at the barrel. */
+const PW=480;let PH=0;const pcv=document.createElement('canvas');let pctx=null;
+let ref=null,prev=null,mask=null,maskN=0,boardN=1,maskKey='',lastBlob=null,vp=null;
 // true when a turn was closed with "Weiter" while its darts are still in the board:
 // the next big change is the player pulling them out, not a new throw.
 let pullPending=false;
 const det={state:'watch',stable:0,peak:0,quiet:0,m:0,c:0};
-function ensureProc(){
-  const vw=video.videoWidth,vh=video.videoHeight;if(!vw||!vh) return false;
-  const ph=Math.round(PW*vh/vw);
+function ensureProc(sw,sh){
+  if(!sw||!sh) return false;
+  const ph=Math.round(PW*sh/sw);
   if(ph!==PH||!pctx){PH=ph;pcv.width=PW;pcv.height=PH;pctx=pcv.getContext('2d',{willReadFrequently:true});ref=prev=null;maskKey='';}
-  const k=PH+'|'+cal.pts.join();if(k!==maskKey){buildMask();maskKey=k;}
+  const k=PH+'|'+cal.pts.join();if(k!==maskKey){buildMask();vp=vanish();maskKey=k;}
   return true;
 }
 function buildMask(){
-  mask=new Uint8Array(PW*PH);maskN=0;
-  for(let y=0;y<PH;y++)for(let x=0;x<PW;x++){const [bx,by]=apply(cal.i2b,(x+.5)/PW,(y+.5)/PH);if(Math.hypot(bx,by)<230){mask[y*PW+x]=1;maskN++;}}
+  // watch well beyond the board: darts in the doubles stick far out of it in an oblique view
+  mask=new Uint8Array(PW*PH);maskN=0;boardN=0;
+  for(let y=0;y<PH;y++)for(let x=0;x<PW;x++){const [bx,by]=apply(cal.i2b,(x+.5)/PW,(y+.5)/PH),r=Math.hypot(bx,by);if(r<320){mask[y*PW+x]=1;maskN++;if(r<170)boardN++;}}
+  boardN=Math.max(1,boardN);
 }
-function grab(){
-  pctx.drawImage(video,0,0,PW,PH);const d=pctx.getImageData(0,0,PW,PH).data;const g=new Uint8Array(PW*PH);
-  for(let i=0,j=0;i<g.length;i++,j+=4)g[i]=(d[j]*77+d[j+1]*150+d[j+2]*29)>>8;return g;
+// vanishing point (proc pixels) of the board's normal; principal point assumed in the image centre
+function vanish(){
+  const h=cal.b2i;if(!h) return null;
+  const c=k=>[PW*h[k]-PW/2*h[6+k],PH*h[3+k]-PH/2*h[6+k],h[6+k]];
+  const a=c(0),b=c(1);
+  let f2=-(a[0]*b[0]+a[1]*b[1])/(a[2]*b[2]);
+  if(!(f2>(.3*PW)**2&&f2<(5*PW)**2)){f2=(a[0]**2+a[1]**2-b[0]**2-b[1]**2)/(b[2]**2-a[2]**2);}
+  if(!(f2>(.3*PW)**2&&f2<(5*PW)**2)) f2=(.85*PW)**2;
+  const f=Math.sqrt(f2),n=v=>{const l=Math.hypot(...v);return v.map(x=>x/l)};
+  const r1=n([a[0]/f,a[1]/f,a[2]]),r2=n([b[0]/f,b[1]/f,b[2]]);
+  const r3=[r1[1]*r2[2]-r1[2]*r2[1],r1[2]*r2[0]-r1[0]*r2[2],r1[0]*r2[1]-r1[1]*r2[0]];
+  if(Math.abs(r3[2])<1e-6) return null;
+  return {x:f*r3[0]/r3[2]+PW/2,y:f*r3[1]/r3[2]+PH/2};
 }
+function frameFrom(src,sw,sh){
+  if(!ensureProc(sw,sh)) return null;
+  pctx.drawImage(src,0,0,PW,PH);const d=pctx.getImageData(0,0,PW,PH).data,g=new Uint8Array(PW*PH*3);
+  for(let i=0,j=0,k=0;i<PW*PH;i++,j+=4,k+=3){g[k]=d[j];g[k+1]=d[j+1];g[k+2]=d[j+2];}
+  return g;
+}
+const grab=()=>frameFrom(video,video.videoWidth,video.videoHeight);
+// full-resolution copy, used only to trace the thin tip once a dart was found
+const hcv=document.createElement('canvas');let hctx=null,refHi=null;
+function hiFrom(src,sw,sh){
+  if(!sw||!sh) return null;const W=Math.min(1280,sw),H=Math.round(W*sh/sw);
+  if(hcv.width!==W||hcv.height!==H){hcv.width=W;hcv.height=H;hctx=null;}
+  hctx=hctx||hcv.getContext('2d',{willReadFrequently:true});hctx.drawImage(src,0,0,W,H);
+  return {d:hctx.getImageData(0,0,W,H).data,W,H};
+}
+const grabHi=()=>hiFrom(video,video.videoWidth,video.videoHeight);
+function setRef(c){ref=c;refHi=c?grabHi():null;}
+// colour difference with global per-channel light compensation; dm = difference per pixel
 function diffBin(a,b,thr,wantBin){
-  let sa=0,sb=0;for(let i=0;i<a.length;i++)if(mask[i]){sa+=a[i];sb+=b[i];}
-  const off=maskN?(sa-sb)/maskN:0,bin=wantBin?new Uint8Array(a.length):null;let c=0;
-  for(let i=0;i<a.length;i++)if(mask[i]&&Math.abs(a[i]-b[i]-off)>thr){c++;if(bin)bin[i]=1;}
-  return {bin,c};
+  const o=[0,0,0];
+  for(let i=0,k=0;i<PW*PH;i++,k+=3)if(mask[i]){o[0]+=a[k]-b[k];o[1]+=a[k+1]-b[k+1];o[2]+=a[k+2]-b[k+2];}
+  if(maskN){o[0]/=maskN;o[1]/=maskN;o[2]/=maskN;}
+  const bin=wantBin?new Uint8Array(PW*PH):null,dm=wantBin?new Uint8Array(PW*PH):null;let c=0;
+  for(let i=0,k=0;i<PW*PH;i++,k+=3){if(!mask[i])continue;
+    const v=Math.max(Math.abs(a[k]-b[k]-o[0]),Math.abs(a[k+1]-b[k+1]-o[1]),Math.abs(a[k+2]-b[k+2]-o[2]));
+    if(dm)dm[i]=v>255?255:v;
+    if(v>thr){c++;if(bin)bin[i]=1;}}
+  return {bin,dm,c,o};
+}
+function blobs(bin,W,H){
+  const dl=new Uint8Array(W*H);
+  for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){const i=y*W+x;if(bin[i]){dl[i-W-1]=dl[i-W]=dl[i-W+1]=dl[i-1]=dl[i]=dl[i+1]=dl[i+W-1]=dl[i+W]=dl[i+W+1]=1;}}
+  const lab=new Uint8Array(W*H),st=[],out=[];
+  for(let i=0;i<W*H;i++){if(!dl[i]||lab[i])continue;const pix=[];let x0=W,x1=0,y0=H,y1=0;lab[i]=1;st.push(i);
+    while(st.length){const k=st.pop(),x=k%W,y=(k/W)|0;if(bin[k]){pix.push(k);if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=W||ny>=H)continue;const j=ny*W+nx;if(dl[j]&&!lab[j]){lab[j]=1;st.push(j);}}}
+    if(pix.length)out.push({pix,x0,x1,y0,y1});}
+  return out;
 }
 function largestBlob(bin,W,H){
   const dl=new Uint8Array(W*H);
@@ -451,7 +516,7 @@ function largestBlob(bin,W,H){
     if(!best||pix.length>best.length)best=pix;}
   return best;
 }
-function tipOf(pix,W,mode){
+function tipOf(pix,W,mode,dm,thr,vpt,force){
   const n=pix.length,X=new Float32Array(n),Y=new Float32Array(n);let mx=0,my=0;
   for(let i=0;i<n;i++){X[i]=pix[i]%W;Y[i]=(pix[i]/W)|0;mx+=X[i];my+=Y[i];}mx/=n;my/=n;
   let sxx=0,syy=0,sxy=0;for(let i=0;i<n;i++){const dx=X[i]-mx,dy=Y[i]-my;sxx+=dx*dx;syy+=dy*dy;sxy+=dx*dy;}
@@ -461,21 +526,76 @@ function tipOf(pix,W,mode){
   const L=tmax-tmin;if(L<5) return {x:mx,y:my,ends:[]};
   const spread=lo=>{let c=0,s=0,s2=0;for(let i=0;i<n;i++)if(lo?T[i]<tmin+.22*L:T[i]>tmax-.22*L){c++;s+=Sp[i];s2+=Sp[i]*Sp[i];}return c?Math.sqrt(Math.max(0,s2/c-(s/c)**2)):0;};
   const endPt=lo=>{const lim=Math.max(1.5,.035*L);let c=0,x=0,y=0;for(let i=0;i<n;i++)if(lo?T[i]<tmin+lim:T[i]>tmax-lim){c++;x+=X[i];y+=Y[i];}return {x:x/c,y:y/c};};
-  const A=endPt(true),B=endPt(false);let lo;
-  switch(mode){case'down':lo=A.y>B.y;break;case'up':lo=A.y<B.y;break;case'left':lo=A.x<B.x;break;case'right':lo=A.x>B.x;break;default:lo=spread(true)<spread(false);}
-  const t=lo?A:B;return {x:t.x,y:t.y,ends:[A,B]};
+  const A=endPt(true),B=endPt(false);let lo,how=mode;
+  if(force!=null){lo=force;how='swap';}else switch(mode){case'down':lo=A.y>B.y;break;case'up':lo=A.y<B.y;break;case'left':lo=A.x<B.x;break;case'right':lo=A.x>B.x;break;
+    default:{
+      // geometry first: the end nearer the normal's vanishing point, if the dart points along that line
+      let geo=null;
+      if(vpt){const ux=vpt.x-mx,uy=vpt.y-my,ul=Math.hypot(ux,uy);
+        if(ul>L*.6&&Math.abs(ux*vx+uy*vy)/ul>.5) geo=Math.hypot(A.x-vpt.x,A.y-vpt.y)<Math.hypot(B.x-vpt.x,B.y-vpt.y);}
+      if(geo!=null){lo=geo;how='geo';}else{lo=spread(true)<spread(false);how='width';}
+    }}
+  const t=lo?A:B;let tx=t.x,ty=t.y;
+  // follow the thin steel tip further along the axis
+  if(dm){const sx=lo?-vx:vx,sy=lo?-vy:vy,low=Math.max(8,thr*.45);let last=0,miss=0;
+    for(let s=.5;s<=L*.35;s+=.5){let m=0;
+      for(let o=-1.5;o<=1.5;o+=.75){const x=Math.round(t.x+sx*s-sy*o),y=Math.round(t.y+sy*s+sx*o);if(x<0||y<0||x>=W||y>=PH)continue;const v=dm[y*W+x];if(v>m)m=v;}
+      if(m>low){last=s;miss=0;}else if(++miss>3)break;}
+    tx=t.x+sx*last;ty=t.y+sy*last;}
+  return {x:tx,y:ty,ends:[A,B],how,end:t,dir:[lo?-vx:vx,lo?-vy:vy],L};
+}
+// trace the steel tip in the full-resolution frames along the dart's axis
+function refineTip(t,sx,sy,L,cur,ref0,o){
+  const k=cur.W/PW,W=cur.W,H=cur.H,a=cur.d,b=ref0.d;
+  const dAt=(x,y)=>{x=Math.round(x);y=Math.round(y);if(x<0||y<0||x>=W||y>=H)return 0;const j=(y*W+x)*4;
+    return Math.max(Math.abs(a[j]-b[j]-o[0]),Math.abs(a[j+1]-b[j+1]-o[1]),Math.abs(a[j+2]-b[j+2]-o[2]));};
+  const x0=(t.x+.5)*k-sx*3*k,y0=(t.y+.5)*k-sy*3*k,low=Math.max(12,S.thr*.45),band=Math.max(2,1.5*k),maxS=(L*.45+6)*k;
+  let last=-1,miss=0,lat=0,latAt=0;
+  for(let s=0;s<=maxS;s+=.5){
+    let m=0,bo=0;
+    for(let q=-band;q<=band;q+=.5){const v=dAt(x0+sx*s-sy*(q+lat),y0+sy*s+sx*(q+lat));if(v>m){m=v;bo=q;}}
+    if(m>low){last=s;miss=0;lat=Math.max(-2*band,Math.min(2*band,lat+bo*.35));latAt=lat;}
+    else if((miss+=.5)>2*k)break;
+  }
+  if(last<0) return null;
+  return {x:(x0+sx*last-sy*latAt)/k-.5,y:(y0+sy*last+sx*latAt)/k-.5};
+}
+// find the new dart between two frames; returns {none} or {tip,blob,bx,by}
+function findDart(cur,refF,curHi,refH){
+  const {bin,dm,c,o}=diffBin(cur,refF,S.thr,true);
+  const minD=Math.max(15,boardN*.0022);
+  if(c<minD) return {c,none:true};
+  const bl=blobs(bin,PW,PH);if(!bl.length) return {c,none:true};
+  bl.sort((a,b)=>b.pix.length-a.pix.length);
+  if(bl[0].pix.length<minD*.5) return {c,none:true};
+  // pieces of one dart (thin shaft, flight over a dark field): join fragments lying close together
+  const [ux,uy]=apply(cal.b2i,0,0),[vx2,vy2]=apply(cal.b2i,170,0),[wx,wy]=apply(cal.b2i,0,170);
+  const Rpx=(Math.hypot((vx2-ux)*PW,(vy2-uy)*PH)+Math.hypot((wx-ux)*PW,(wy-uy)*PH))/2,gap=Math.max(3,.2*Rpx);
+  const set=[bl[0]],rest=bl.slice(1).filter(b=>b.pix.length>=4);let grew=true;
+  const dist=(a,b)=>Math.hypot(Math.max(0,a.x0-b.x1,b.x0-a.x1),Math.max(0,a.y0-b.y1,b.y0-a.y1));
+  while(grew){grew=false;for(let i=rest.length-1;i>=0;i--)if(set.some(b=>dist(b,rest[i])<=gap)){set.push(rest[i]);rest.splice(i,1);grew=true;}}
+  const blob=set.length>1?set.flatMap(b=>b.pix):bl[0].pix;
+  let tip=tipOf(blob,PW,S.tip,dm,S.thr,vp);
+  // plausibility: a "tip" far off the board while the other end sits on it is the flight
+  if(S.tip==='auto'&&tip.ends.length===2){
+    const rb=e=>{const [x,y]=apply(cal.i2b,(e.x+.5)/PW,(e.y+.5)/PH);return Math.hypot(x,y);};
+    const isA=tip.end===tip.ends[0],rt=rb(tip.end),ro=rb(isA?tip.ends[1]:tip.ends[0]);
+    if(rt>185&&ro<170)tip=tipOf(blob,PW,S.tip,dm,S.thr,vp,!isA);
+  }
+  if(curHi&&refH&&tip.dir){const r=refineTip(tip.end,tip.dir[0],tip.dir[1],tip.L,curHi,refH,o);if(r){tip.x=r.x;tip.y=r.y;tip.hi=true;}}
+  const [bx,by]=apply(cal.i2b,(tip.x+.5)/PW,(tip.y+.5)/PH);
+  return {c,tip,blob,bx,by};
 }
 function detecting(){
   return screen==='game'&&G&&SU.mode==='cam'&&G.view==='cam'&&stream&&cal.ok&&!curP().bot&&(G.phase==='throw'||G.phase==='takeout')&&!$('.modal.on');
 }
 function step(){
-  if(!ensureProc()) return;
-  const cur=grab();
-  if(!ref||!prev){ref=cur;prev=cur;det.state='watch';return;}
-  const mThr=Math.max(18,maskN*.0009),m=diffBin(cur,prev,S.thr).c;prev=cur;det.m=m;
+  const cur=grab();if(!cur) return;
+  if(!ref||!prev){setRef(cur);prev=cur;det.state='watch';return;}
+  const mThr=Math.max(18,boardN*.0016),m=diffBin(cur,prev,S.thr).c;prev=cur;det.m=m;
   if(det.state==='watch'){
     if(m>mThr){det.state='moving';det.stable=0;det.peak=m;return;}
-    if(++det.quiet>8){det.quiet=0;const c=diffBin(cur,ref,S.thr).c;det.c=c;if(c<Math.max(8,maskN*.0008))ref=cur;else if(c>Math.max(15,maskN*.0012)){det.peak=0;evaluate(cur);}}
+    if(++det.quiet>8){det.quiet=0;const c=diffBin(cur,ref,S.thr).c;det.c=c;if(c<Math.max(8,boardN*.0015))setRef(cur);else if(c>Math.max(15,boardN*.0022)){det.peak=0;evaluate(cur);}}
     return;
   }
   det.peak=Math.max(det.peak,m);
@@ -483,21 +603,23 @@ function step(){
   if(++det.stable<4) return;
   det.state='watch';evaluate(cur);
 }
+let lastRecheck=0;
 function evaluate(cur){
-  const {bin,c}=diffBin(cur,ref,S.thr,true);det.c=c;
-  const minD=Math.max(15,maskN*.0012),maxD=maskN*.16,big=maskN*.22;
-  if(G.phase==='takeout'){if(c>minD||det.peak>big){ref=cur;commitTurn();}return;}
-  if(pullPending&&(c>minD||det.peak>big)){pullPending=false;ref=cur;lastBlob=null;render();return;}
-  if(det.peak>big||c>maxD){ref=cur;toast('Große Bewegung – Referenz neu gesetzt');return;}
+  const c=diffBin(cur,ref,S.thr).c;det.c=c;
+  const minD=Math.max(15,boardN*.0022),maxD=boardN*.29,big=boardN*.4;
+  if(G.phase==='takeout'){if(c>minD||det.peak>big){setRef(cur);commitTurn();}return;}
+  if(pullPending&&(c>minD||det.peak>big)){pullPending=false;setRef(cur);lastBlob=null;render();return;}
+  if(det.peak>big||c>maxD){setRef(cur);toast('Große Bewegung – Referenz neu gesetzt');
+    // the phone may have been bumped: look for the board again (quietly, at most every 5 s)
+    if(performance.now()-lastRecheck>5000){lastRecheck=performance.now();setTimeout(()=>runAuto(3,true),1200);}
+    return;}
   if(c<minD) return;
-  const blob=largestBlob(bin,PW,PH);
-  if(!blob||blob.length<minD*.5){ref=cur;return;}
-  const tip=tipOf(blob,PW,S.tip);
-  const [bx,by]=apply(cal.i2b,(tip.x+.5)/PW,(tip.y+.5)/PH);
-  const s=scoreAt(bx,by);
-  lastBlob={pix:blob,tip,ends:tip.ends,t:performance.now(),W:PW,H:PH};
-  ref=cur;
-  addDart({...s,x:bx,y:by,src:'cam'});
+  const r=findDart(cur,ref,grabHi(),refHi);
+  if(r.none){setRef(cur);return;}
+  const s=scoreAt(r.bx,r.by);
+  lastBlob={pix:r.blob,tip:r.tip,ends:r.tip.ends,t:performance.now(),W:PW,H:PH};
+  setRef(cur);
+  addDart({...s,x:r.bx,y:r.by,src:'cam'});
 }
 let lastT=0;
 function loop(ts){
@@ -505,7 +627,7 @@ function loop(ts){
   if(!stream||video.readyState<2) return;
   drawLoupe();
   if(ts-lastT<80) return;lastT=ts;
-  if(detecting()) step(); else {ref=null;prev=null;det.state='watch';}
+  if(detecting()) step(); else {ref=null;refHi=null;prev=null;det.state='watch';}
   drawOverlay();
 }
 requestAnimationFrame(loop);
@@ -626,11 +748,11 @@ function grabAuto(){
 }
 let autoDbg=null,autoBusy=false;
 const autoMsg=t=>{$('#autoMsg').textContent=t;};
-async function runAuto(tries=8){
+async function runAuto(tries=8,quiet=false){
   if(autoBusy) return false;autoBusy=true;
   try{
-    if(!stream&&!await startCam()){autoMsg('Kamera nicht verfügbar.');return false;}
-    autoMsg('Suche die Scheibe …');
+    if(!stream&&(quiet||!await startCam())){if(!quiet)autoMsg('Kamera nicht verfügbar.');return false;}
+    if(!quiet)autoMsg('Suche die Scheibe …');
     let best=null,last=null;
     for(let t=0;t<tries;t++){
       await new Promise(r=>setTimeout(r,t?250:700));
@@ -639,9 +761,12 @@ async function runAuto(tries=8){
       if(r.ok&&(!best||r.score>best.score))best=r;
       if(best&&best.score>.93)break;
     }
-    if(!best){autoMsg((last?.msg||'Kein Kamerabild.')+' Du kannst die Punkte auch von Hand ziehen.');return false;}
-    cal.pts=best.pts;computeCal();placeHandles();autoDbg={pts:best.dbg,t:performance.now()};
-    autoMsg(`Scheibe erkannt (${Math.round(best.score*100)} % Übereinstimmung). Steht die gelbe 20 nicht auf der echten 20? Mit ⟲ / ⟳ verschieben.`);
+    if(!best||(quiet&&best.score<.85)){if(!quiet)autoMsg((last?.msg||'Kein Kamerabild.')+' Du kannst die Punkte auch von Hand ziehen.');return false;}
+    cal.pts=best.pts;computeCal();
+    if(S.rot)rotCal(S.rot); // keep the user's "where is the 20" correction
+    placeHandles();autoDbg={pts:best.dbg,t:performance.now()};
+    store.set('ds.cal',cal.pts);cal.saved=true;
+    if(!quiet)autoMsg(`Scheibe erkannt (${Math.round(best.score*100)} % Übereinstimmung) und gespeichert. Steht die gelbe 20 nicht auf der echten 20? Mit ⟲ / ⟳ verschieben.`);
     return true;
   }finally{autoBusy=false;}
 }
@@ -649,20 +774,21 @@ function rotCal(deg){
   if(!cal.ok) return;const f=deg*Math.PI/180,c=Math.cos(f),s=Math.sin(f);
   cal.pts=BOARD_PTS.map(([x,y])=>apply(cal.b2i,x*c-y*s,x*s+y*c));computeCal();placeHandles();
 }
+function rotUser(deg){rotCal(deg);S.rot=((S.rot+deg)%360+360)%360;saveS();store.set('ds.cal',cal.pts);}
 
 /* ================= Calibration screen ================= */
 function openCal(back){
   calBack=back;placeCam('#calHost');camBox.classList.add('calib');placeHandles();
   $('#sTip').value=S.tip;$('#sThr').value=60+10-S.thr;$('#sDebug').checked=S.debug;
   show('calib');keepAwake();
-  startCam().then(ok=>{if(ok&&!cal.saved)runAuto();});
+  startCam().then(ok=>{if(ok)runAuto();});
 }
 let calBack='setup';
 $('#camStart').onclick=()=>startCam();
 $('#autoBtn').onclick=()=>runAuto();
-$('#rotL').onclick=()=>rotCal(-36);
-$('#rotR').onclick=()=>rotCal(36);
-$('#calReset').onclick=()=>{cal.pts=DEF_PTS.map(p=>p.slice());computeCal();placeHandles();};
+$('#rotL').onclick=()=>rotUser(-36);
+$('#rotR').onclick=()=>rotUser(36);
+$('#calReset').onclick=()=>{cal.pts=DEF_PTS.map(p=>p.slice());S.rot=0;saveS();computeCal();placeHandles();};
 $('#sTip').onchange=e=>{S.tip=e.target.value;saveS();};
 $('#sThr').oninput=e=>{S.thr=60+10-(+e.target.value);saveS();};
 $('#sDebug').onchange=e=>{S.debug=e.target.checked;saveS();};
@@ -678,17 +804,18 @@ function newGame(){
   readSetup();
   G={cfg:{start:SU.start,dbl:SU.dbl,legs:SU.legs},view:SU.mode==='cam'?'cam':'board',
      players:SU.players.map(p=>({name:(p.name||'Spieler').trim()||'Spieler',bot:p.bot?{avg:p.avg,sigma:sigmaFor(p.avg)}:null,legs:0,rem:SU.start,pts:0,darts:0,last:null,best:0})),
-     cur:0,starter:0,turn:{darts:[]},phase:'throw',leg:1};
+     cur:0,starter:0,turn:{darts:[]},phase:'throw',leg:1,hist:[]};
   U=[];pullPending=false;
 }
 async function enterGame(){
   let ok=false;
   if(SU.mode==='cam'){ok=await startCam();if(!ok)G.view='board';}
   placeCam('#gameHost');show('game');keepAwake();speak('');render();
-  if(ok&&!cal.saved){ // first start: find the board on its own
+  if(ok){ // find the board every time; the phone may have moved since last time
     $('#status').innerHTML='<b>Suche die Scheibe …</b>';
-    if(await runAuto()){store.set('ds.cal',cal.pts);cal.saved=true;toast('Scheibe automatisch erkannt');render();}
-    else{toast('Scheibe nicht automatisch gefunden – bitte kurz einrichten.',3500);openCal('game');return;}
+    if(await runAuto(6)){toast('Scheibe erkannt');render();}
+    else if(!cal.saved){toast('Scheibe nicht automatisch gefunden – bitte kurz einrichten.',3500);openCal('game');return;}
+    else{toast('Scheibe nicht neu gefunden – nutze die letzte Einrichtung.',3000);render();}
   }
   save();maybeBot();
 }
@@ -724,7 +851,9 @@ function commitTurn(noSnap){
   if(!noSnap)snap();
   const p=curP(),e=evalTurn();
   p.darts+=e.used;if(!e.bust){p.pts+=e.sum;p.rem=e.rem;p.best=Math.max(p.best||0,e.sum);}
-  p.last=e.bust?'Bust':e.sum;
+  p.last=e.bust?'Bust':e.sum;p.lastD=G.turn.darts.map(d=>d.v);
+  (G.hist=G.hist||[]).unshift({n:p.name,bot:!!p.bot,d:G.turn.darts.map(d=>[d.v,d.label]),sum:e.bust?0:e.sum,bust:e.bust,out:e.out,rem:e.bust?p.rem:e.rem});
+  if(G.hist.length>40)G.hist.length=40;
   G.turn={darts:[]};G.phase='throw';ref=null;lastBlob=null;
   if(e.out){p.legs++;
     if(p.legs>=G.cfg.legs){G.phase='over';render();save();store.del('ds.game');showWin(p);return;}
@@ -780,10 +909,11 @@ function render(){
   $('#players').innerHTML=G.players.map((q,i)=>{
     const act=i===G.cur,rem=act&&!e.bust?e.rem:q.rem,avg=q.darts?(q.pts/q.darts*3).toFixed(1):'–';
     return `<div class="pc ${act?'act':''}"><div class="nm">${esc(q.name)}${q.bot?` <small>· Bot Ø${q.bot.avg}</small>`:''}</div>
-      <div class="rem">${rem}</div><div class="st">Ø ${avg} · Legs ${q.legs}${q.last!=null?` · zuletzt ${q.last}`:''}</div></div>`;}).join('');
+      <div class="rem">${rem}</div><div class="st">Ø ${avg} · Legs ${q.legs}</div>
+      ${q.last!=null&&q.lastD?`<div class="ld" aria-label="Letzte Aufnahme">${[0,1,2].map(k=>`<span>${q.lastD[k]!=null?q.lastD[k]:'–'}</span>`).join('')}<b class="${q.last==='Bust'?'bu':''}">${q.last==='Bust'?'Bust':q.last}</b></div>`:''}</div>`;}).join('');
   $('#players .act')?.scrollIntoView({block:'nearest',inline:'nearest'});
   const lastIdx=e.bust?e.used-1:-1;
-  let t='';for(let i=0;i<3;i++){const d=G.turn.darts[i];t+=`<button class="slot ${d?'':'e'} ${i===lastIdx?'bust':''}" data-i="${i}" aria-label="Pfeil ${i+1}">${d?esc(d.label):'·'}</button>`;}
+  let t='';for(let i=0;i<3;i++){const d=G.turn.darts[i];t+=`<button class="slot ${d?'':'e'} ${d&&d.src==='cam'?'cam':''} ${i===lastIdx?'bust':''}" data-i="${i}" aria-label="Pfeil ${i+1}${d?': '+esc(d.label)+', '+d.v+' Punkte':''}">${d?`${d.v}<small>${esc(d.label)}</small>`:'·'}</button>`;}
   t+=`<div class="sum ${e.bust?'bust':''}">${e.bust?'BUST':e.sum}<small>${e.out?'CHECK!':'Aufnahme'}</small></div>`;
   $('#turn').innerHTML=t;
   // hint
@@ -811,6 +941,8 @@ function render(){
   if(p.bot&&aimMark)m+=`<circle class="aim" cx="${aimMark[0]}" cy="${aimMark[1]}" r="14"/>`;
   G.turn.darts.forEach((d,i)=>{const q=d.x!=null?[d.x,d.y]:aimPoint(d);if(!q)return;m+=`<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" r="7"/><text x="${q[0].toFixed(1)}" y="${q[1].toFixed(1)}">${i+1}</text>`;});
   vb.querySelector('.mk').innerHTML=m;
+  const H=G.hist||[];
+  $('#hist').innerHTML=H.length?'<h2>Verlauf</h2>'+H.slice(0,12).map(h=>`<div class="hr"><div class="n">${esc(h.n)}${h.bot&&!/bot/i.test(h.n)?' <small class="mute">Bot</small>':''}</div>${[0,1,2].map(k=>{const d=h.d[k];return `<div class="d">${d?d[0]:'–'}${d?`<small>${esc(d[1])}</small>`:''}</div>`;}).join('')}<div class="s ${h.bust?'bu':''}">${h.bust?'Bust':h.out?'✓ '+h.sum:h.sum}</div></div>`).join(''):'';
 }
 
 /* game controls */
@@ -857,7 +989,7 @@ $('#wSetup').onclick=()=>{$('#winM').classList.remove('on');show('setup');render
 $('#wAgain').onclick=()=>{$('#winM').classList.remove('on');newGame();enterGame();};
 
 renderSetup();
-window.DS={detectBoard,boardSVG,scoreAt,route,sigmaFor,SIG,homog,apply,tipOf,largestBlob,cal,get G(){return G},S,det};
+window.DS={hiFrom,frameFrom,findDart,ensureProc,get vp(){return vp},computeCal,detectBoard,boardSVG,scoreAt,route,sigmaFor,SIG,homog,apply,tipOf,largestBlob,cal,get G(){return G},S,det};
 }
 </script>
 </body>
