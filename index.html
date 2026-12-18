@@ -157,9 +157,10 @@ th{color:var(--mute);font-weight:600;font-size:14px}
   <div class="card">
     <b>So stellst du das iPhone auf</b>
     <ol>
-      <li>Stativ oder Halterung, <b>seitlich versetzt</b> (ca. 30–50° schräg) und etwas unterhalb oder oberhalb des Boards. Frontal von vorn verdeckt der Flight die Spitze.</li>
+      <li>Stativ oder Halterung, <b>seitlich versetzt</b> (ca. 30–60° schräg), gern auch unterhalb des Boards. Frontal von vorn verdeckt der Flight die Spitze.</li>
+      <li>Handy <b>gerade</b> halten (nicht verkippt): Daran erkennt die App, wo oben und damit die 20 ist.</li>
       <li>Ganzes Board im Bild, möglichst groß. Das Handy danach nicht mehr bewegen.</li>
-      <li>Helles, gleichmäßiges Licht (Ringlicht ist ideal), keine flackernden Lampen.</li>
+      <li>Helles, gleichmäßiges Licht. Ein LED-Ring ums Board ist okay, er sollte das Board aber nicht direkt anstrahlen und blenden.</li>
       <li>Rückkamera nutzen, Bildschirm bleibt an.</li>
       <li>Erkannte Würfe lassen sich jederzeit antippen und korrigieren.</li>
     </ol>
@@ -409,7 +410,7 @@ function drawOverlay(){
   if(!cal.ok) return;
   const calMode=camBox.classList.contains('calib');
   const P=(x,y)=>{const [u,v]=apply(cal.b2i,x,y);return [u*cw,v*ch]};
-  octx.lineWidth=calMode?1.6:1;octx.strokeStyle=calMode?'rgba(255,210,63,.95)':'rgba(255,255,255,.35)';
+  octx.lineWidth=calMode?1.6:1.3;octx.strokeStyle=calMode?'rgba(255,210,63,.95)':'rgba(255,210,63,.55)';
   for(const r of [R.dOut,R.dIn,R.tOut,R.tIn,R.outer,R.bull]){octx.beginPath();for(let k=0;k<=72;k++){const a=k/72*2*Math.PI;const [x,y]=P(r*Math.sin(a),-r*Math.cos(a));k?octx.lineTo(x,y):octx.moveTo(x,y);}octx.stroke();}
   octx.beginPath();for(let i=0;i<20;i++){const a=(i*18+9)*Math.PI/180,s=Math.sin(a),c=-Math.cos(a);const [x1,y1]=P(R.outer*s,R.outer*c),[x2,y2]=P(R.dOut*s,R.dOut*c);octx.moveTo(x1,y1);octx.lineTo(x2,y2);}octx.stroke();
   if(calMode){octx.fillStyle='rgba(255,210,63,.95)';octx.font='700 13px Barlow,sans-serif';octx.textAlign='center';octx.textBaseline='middle';
@@ -429,7 +430,7 @@ function drawOverlay(){
       octx.fillStyle='#000';octx.fillRect(x+9,y-9,d.label.length*8+8,18);octx.fillStyle='#ffd23f';octx.fillText(d.label,x+13+d.label.length*4,y);});
   }
   if(S.debug&&screen!=='setup'){octx.fillStyle='rgba(0,0,0,.6)';octx.fillRect(0,ch-22,cw,22);octx.fillStyle='#fff';octx.font='12px monospace';octx.textAlign='left';octx.textBaseline='middle';
-    octx.fillText(`state:${det.state} motion:${det.m} change:${det.c} mask:${maskN} thr:${S.thr}${pullPending?' pull':''}`,6,ch-11);}
+    octx.fillText(`state:${det.state} motion:${det.m} change:${det.c} thr:${S.thr}${pullPending?' pull':''} | ${det.last||''}`,6,ch-11);}
 }
 
 /* ================= Detection =================
@@ -439,7 +440,7 @@ function drawOverlay(){
    works for any oblique phone position. The faint steel tip is then traced along the
    dart's axis with a lower threshold, so the entry point is not taken at the barrel. */
 const PW=480;let PH=0;const pcv=document.createElement('canvas');let pctx=null;
-let ref=null,prev=null,mask=null,maskN=0,boardN=1,maskKey='',lastBlob=null,vp=null;
+let typN=300,ref=null,prev=null,mask=null,maskN=0,boardN=1,Rpx=100,dartA=300,maskKey='',lastBlob=null,vp=null;
 // true when a turn was closed with "Weiter" while its darts are still in the board:
 // the next big change is the player pulling them out, not a new throw.
 let pullPending=false;
@@ -456,6 +457,10 @@ function buildMask(){
   mask=new Uint8Array(PW*PH);maskN=0;boardN=0;
   for(let y=0;y<PH;y++)for(let x=0;x<PW;x++){const [bx,by]=apply(cal.i2b,(x+.5)/PW,(y+.5)/PH),r=Math.hypot(bx,by);if(r<320){mask[y*PW+x]=1;maskN++;if(r<170)boardN++;}}
   boardN=Math.max(1,boardN);
+  // board radius in pixels and the area one dart roughly covers (≈1300 mm² incl. flight)
+  const [ux,uy]=apply(cal.b2i,0,0),[vx,vy]=apply(cal.b2i,170,0),[wx,wy]=apply(cal.b2i,0,170);
+  Rpx=(Math.hypot((vx-ux)*PW,(vy-uy)*PH)+Math.hypot((wx-ux)*PW,(wy-uy)*PH))/2;
+  dartA=Math.max(30,1300*(Rpx/170)**2);typN=dartA;
 }
 // vanishing point (proc pixels) of the board's normal; principal point assumed in the image centre
 function vanish(){
@@ -495,6 +500,8 @@ function diffBin(a,b,thr,wantBin){
   if(maskN){o[0]/=maskN;o[1]/=maskN;o[2]/=maskN;}
   const bin=wantBin?new Uint8Array(PW*PH):null,dm=wantBin?new Uint8Array(PW*PH):null;let c=0;
   for(let i=0,k=0;i<PW*PH;i++,k+=3){if(!mask[i])continue;
+    // blown-out light (LED strip, lamp) flickers: never a dart
+    if((a[k]>242&&a[k+1]>242&&a[k+2]>242)||(b[k]>242&&b[k+1]>242&&b[k+2]>242))continue;
     const v=Math.max(Math.abs(a[k]-b[k]-o[0]),Math.abs(a[k+1]-b[k+1]-o[1]),Math.abs(a[k+2]-b[k+2]-o[2]));
     if(dm)dm[i]=v>255?255:v;
     if(v>thr){c++;if(bin)bin[i]=1;}}
@@ -551,9 +558,14 @@ function tipOf(pix,W,mode,dm,thr,vpt,force){
 // trace the steel tip in the full-resolution frames along the dart's axis
 function refineTip(t,sx,sy,L,cur,ref0,o){
   const k=cur.W/PW,W=cur.W,H=cur.H,a=cur.d,b=ref0.d;
-  const dAt=(x,y)=>{x=Math.round(x);y=Math.round(y);if(x<0||y<0||x>=W||y>=H)return 0;const j=(y*W+x)*4;
+  // single pixels while the picture is calm; 2×2 averages (half the sensor noise) when it is noisy
+  const d1=(x,y)=>{x=Math.round(x);y=Math.round(y);if(x<0||y<0||x>=W||y>=H)return 0;const j=(y*W+x)*4;
     return Math.max(Math.abs(a[j]-b[j]-o[0]),Math.abs(a[j+1]-b[j+1]-o[1]),Math.abs(a[j+2]-b[j+2]-o[2]));};
-  const x0=(t.x+.5)*k-sx*3*k,y0=(t.y+.5)*k-sy*3*k,low=Math.max(12,S.thr*.45),band=Math.max(2,1.5*k),maxS=(L*.45+6)*k;
+  const d4=(x,y)=>{x=Math.round(x-.5);y=Math.round(y-.5);if(x<0||y<0||x>=W-1||y>=H-1)return 0;let m=0;
+    for(let ch=0;ch<3;ch++){const j=(y*W+x)*4+ch,J=j+W*4;const v=Math.abs((a[j]+a[j+4]+a[J]+a[J+4]-b[j]-b[j+4]-b[J]-b[J+4])/4-o[ch]);if(v>m)m=v;}return m;};
+  const p95=f=>{const ns=[];for(let i=0;i<600;i++)ns.push(f(1+Math.random()*(W-3),1+Math.random()*(H-3)));ns.sort((p,q)=>p-q);return ns[570];};
+  const n1=p95(d1),calm=n1*1.4<Math.max(12,S.thr*.45),dAt=calm?d1:d4;
+  const x0=(t.x+.5)*k-sx*3*k,y0=(t.y+.5)*k-sy*3*k,low=calm?Math.max(12,S.thr*.45):Math.max(10,S.thr*.4,p95(d4)*1.4),band=Math.max(2,1.5*k),maxS=(L*.45+6)*k;
   let last=-1,miss=0,lat=0,latAt=0;
   for(let s=0;s<=maxS;s+=.5){
     let m=0,bo=0;
@@ -567,18 +579,21 @@ function refineTip(t,sx,sy,L,cur,ref0,o){
 // find the new dart between two frames; returns {none} or {tip,blob,bx,by}
 function findDart(cur,refF,curHi,refH){
   const {bin,dm,c,o}=diffBin(cur,refF,S.thr,true);
-  const minD=Math.max(15,boardN*.0022);
+  const minD=Math.max(12,boardN*.0016);
   if(c<minD) return {c,none:true};
   const bl=blobs(bin,PW,PH);if(!bl.length) return {c,none:true};
   bl.sort((a,b)=>b.pix.length-a.pix.length);
-  if(bl[0].pix.length<minD*.5) return {c,none:true};
   // pieces of one dart (thin shaft, flight over a dark field): join fragments lying close together
-  const [ux,uy]=apply(cal.b2i,0,0),[vx2,vy2]=apply(cal.b2i,170,0),[wx,wy]=apply(cal.b2i,0,170);
-  const Rpx=(Math.hypot((vx2-ux)*PW,(vy2-uy)*PH)+Math.hypot((wx-ux)*PW,(wy-uy)*PH))/2,gap=Math.max(3,.2*Rpx);
+  const gap=Math.max(3,.2*Rpx);
   const set=[bl[0]],rest=bl.slice(1).filter(b=>b.pix.length>=4);let grew=true;
   const dist=(a,b)=>Math.hypot(Math.max(0,a.x0-b.x1,b.x0-a.x1),Math.max(0,a.y0-b.y1,b.y0-a.y1));
   while(grew){grew=false;for(let i=rest.length-1;i>=0;i--)if(set.some(b=>dist(b,rest[i])<=gap)){set.push(rest[i]);rest.splice(i,1);grew=true;}}
   const blob=set.length>1?set.flatMap(b=>b.pix):bl[0].pix;
+  if(blob.length<minD*.5) return {c,none:true};
+  // a dart changes one place; light or camera exposure changes many places at once
+  if(c-blob.length>Math.max(minD,.8*blob.length)) return {c,none:true,light:true,n:blob.length};
+  // far bigger than a dart: a light or exposure change over a whole area
+  if(blob.length>4.5*dartA) return {c,none:true,light:true,n:blob.length};
   let tip=tipOf(blob,PW,S.tip,dm,S.thr,vp);
   // plausibility: a "tip" far off the board while the other end sits on it is the flight
   if(S.tip==='auto'&&tip.ends.length===2){
@@ -595,8 +610,9 @@ function detecting(){
 }
 // cleanRef: the board without darts. A turn only ends on its own when the board looks
 // like that again (darts pulled) or someone clearly stood in front of it.
-let cleanRef=null,typN=0,sawPerson=false;
-function isClean(cur){return cleanRef?diffBin(cur,cleanRef,S.thr).c<Math.max(15,boardN*.0022)*1.6:null;}
+let cleanRef=null,sawPerson=false;
+const LOG=[];function dlog(t){LOG.push(Math.round(performance.now()/100)/10+'s '+t);if(LOG.length>60)LOG.shift();det.last=t;}
+function isClean(cur){return cleanRef?diffBin(cur,cleanRef,S.thr).c<Math.max(12,boardN*.0016)*1.6:null;}
 function step(){
   const cur=grab();if(!cur) return;
   if(!ref||!prev){
@@ -611,7 +627,7 @@ function step(){
   const mThr=Math.max(18,boardN*.0016),m=diffBin(cur,prev,S.thr).c;prev=cur;det.m=m;
   if(det.state==='watch'){
     if(m>mThr){det.state='moving';det.stable=0;det.peak=m;return;}
-    if(++det.quiet>8){det.quiet=0;const c=diffBin(cur,ref,S.thr).c;det.c=c;if(c<Math.max(8,boardN*.0015))setRef(cur);else if(c>Math.max(15,boardN*.0022)){det.peak=0;evaluate(cur);}}
+    if(++det.quiet>8){det.quiet=0;const c=diffBin(cur,ref,S.thr).c;det.c=c;if(c<Math.max(8,boardN*.0015))setRef(cur);else if(c>Math.max(12,boardN*.0016)){det.peak=0;evaluate(cur);}}
     return;
   }
   det.peak=Math.max(det.peak,m);
@@ -622,7 +638,7 @@ function step(){
 let lastRecheck=0;
 function evaluate(cur){
   const c=diffBin(cur,ref,S.thr).c;det.c=c;
-  const minD=Math.max(15,boardN*.0022),maxD=boardN*.29,big=boardN*.4,person=det.peak>big;
+  const minD=Math.max(12,boardN*.0016),maxD=boardN*.29,big=boardN*.4,person=det.peak>big;
   // darts pulled? = board looks empty again, or someone was at the board and has left again
   const pulled=()=>{
     if(person)sawPerson=true;
@@ -634,6 +650,7 @@ function evaluate(cur){
   };
   if(G.phase==='takeout'){
     const r=pulled();setRef(cur); // wobble, shadow, light: not a reason to switch players
+    dlog('takeout c='+c+' → '+(r||'warten'));
     if(r){sawPerson=false;if(r!=='darts')cleanRef=cur;commitTurn();}
     return;}
   if(pullPending){
@@ -642,23 +659,24 @@ function evaluate(cur){
     if(person||sawPerson){setRef(cur);return;} // still pulling
     pullPending=false; // no one at the board: this is a throw with old darts still in
   }
-  if(person||c>maxD){setRef(cur);toast('Große Bewegung – Referenz neu gesetzt');
+  if(person||c>maxD){dlog('groß c='+c+' peak='+det.peak);setRef(cur);toast('Große Bewegung – Referenz neu gesetzt');
     // the phone may have been bumped: look for the board again (quietly, at most every 5 s)
     if(performance.now()-lastRecheck>5000){lastRecheck=performance.now();setTimeout(()=>runAuto(3,true),1200);}
     return;}
-  if(c<minD) return;
+  if(c<minD){dlog('klein c='+c);return;}
   const r=findDart(cur,ref,grabHi(),refHi);
-  if(r.none){setRef(cur);return;}
-  const n=r.blob.length;
+  if(r.none){dlog(r.light?'Licht c='+c+' blob='+r.n:'kein Pfeil c='+c);setRef(cur);return;}
+  const n=r.blob.length,rr=Math.hypot(r.bx,r.by);
+  if(rr>240||(rr>172&&n<typN*.6)){dlog('neben Board r='+(rr|0)+' n='+n);setRef(cur);return;}
   // a dart that wobbles or settles: where it was, the empty board shows again. A new dart never does that.
   if(cleanRef&&G.turn.darts.length){
     const {o}=diffBin(cur,cleanRef,S.thr);let van=0;
     for(const i of r.blob){const k=i*3;if(Math.max(Math.abs(cur[k]-cleanRef[k]-o[0]),Math.abs(cur[k+1]-cleanRef[k+1]-o[1]),Math.abs(cur[k+2]-cleanRef[k+2]-o[2]))<=S.thr)van++;}
-    if(van>n*.25){setRef(cur);return;}
+    if(van>n*.25){dlog('wippt van='+van+'/'+n);setRef(cur);return;}
   }
   const near=G.turn.darts.some(d=>d.src==='cam'&&Math.hypot(d.x-r.bx,d.y-r.by)<25);
-  if(typN&&(n<typN*(cleanRef?.2:.3)||(!cleanRef&&near&&n<typN*.5))){setRef(cur);return;}
-  typN=typN?typN*.7+n*.3:n;
+  if(!cleanRef&&(n<typN*.3||(near&&n<typN*.5))){dlog('zu klein n='+n+' typ='+(typN|0));setRef(cur);return;}
+  typN=Math.max(.4*dartA,Math.min(2.5*dartA,typN*.7+n*.3));dlog('PFEIL '+scoreAt(r.bx,r.by).label+' n='+n+' c='+c);
   const s=scoreAt(r.bx,r.by);
   lastBlob={pix:r.blob,tip:r.tip,ends:r.tip.ends,t:performance.now(),W:PW,H:PH};
   setRef(cur);
@@ -719,6 +737,40 @@ function ringBlob(bin,cls,W,H){
     const sc=Math.min(r,g);if(sc>bs&&pix.length>=120){bs=sc;best=pix;}}
   return bs>=40?best:null;
 }
+// least-squares ellipse through points: returns centre, axes and rotation
+function fitEllipse(P){
+  let mx=0,my=0;for(const [x,y] of P){mx+=x;my+=y;}mx/=P.length;my/=P.length;
+  let sc=0;for(const [x,y] of P)sc+=Math.hypot(x-mx,y-my);sc/=P.length;if(!sc) return null;
+  const M=[...Array(5)].map(()=>new Float64Array(6));
+  for(const [X,Y] of P){const x=(X-mx)/sc,y=(Y-my)/sc,r=[x*x,x*y,y*y,x,y,1];for(let a=0;a<5;a++)for(let b=0;b<6;b++)M[a][b]+=r[a]*r[b];}
+  for(let c=0;c<5;c++){let p=c;for(let r=c+1;r<5;r++)if(Math.abs(M[r][c])>Math.abs(M[p][c]))p=r;
+    [M[c],M[p]]=[M[p],M[c]];if(Math.abs(M[c][c])<1e-12) return null;
+    for(let r=0;r<5;r++){if(r===c)continue;const f=M[r][c]/M[c][c];if(f)for(let k=c;k<6;k++)M[r][k]-=f*M[c][k];}}
+  const [A,B,C,D,E]=M.map((r,i)=>r[5]/r[i]),det=4*A*C-B*B;if(det<=0) return null;
+  const x0=(B*E-2*C*D)/det,y0=(B*D-2*A*E)/det,F=A*x0*x0+B*x0*y0+C*y0*y0+D*x0+E*y0-1;
+  const tr=A+C,dd=Math.sqrt((A-C)**2+B*B),l1=(tr+dd)/2,l2=(tr-dd)/2;
+  if(-F/l1<=0||-F/l2<=0) return null;
+  return {cx:mx+x0*sc,cy:my+y0*sc,th:.5*Math.atan2(B,A-C),a1:Math.sqrt(-F/l1)*sc,a2:Math.sqrt(-F/l2)*sc};
+}
+// which of the 36°-steps puts the 20 really at the top? Uses the board's up-direction in 3D
+// (camera assumed upright, principal point in the image centre), not its direction in the image.
+function uprightTurn(h,W,H){
+  const c=k=>[W*h[k]-W/2*h[6+k],H*h[3+k]-H/2*h[6+k],h[6+k]],a=c(0),b=c(1);
+  let f2=-(a[0]*b[0]+a[1]*b[1])/(a[2]*b[2]);
+  if(!(f2>(.3*W)**2&&f2<(5*W)**2))f2=(a[0]**2+a[1]**2-b[0]**2-b[1]**2)/(b[2]**2-a[2]**2);
+  if(!(f2>(.3*W)**2&&f2<(5*W)**2))f2=(.85*W)**2;
+  const f=Math.sqrt(f2),n=v=>{const l=Math.hypot(...v);return v.map(x=>x/l)};
+  const r1=n([a[0]/f,a[1]/f,a[2]]),r2=n([b[0]/f,b[1]/f,b[2]]);
+  let best=0,bs=-9;
+  for(let k=-4;k<=5;k++){const t=k*36*Math.PI/180,up=[Math.sin(t)*r1[0]-Math.cos(t)*r2[0],Math.sin(t)*r1[1]-Math.cos(t)*r2[1]];
+    const sc=-up[1]/Math.hypot(up[0],up[1]); // up on the board should point up in the picture
+    if(sc>bs){bs=sc;best=k;}}
+  return best*36;
+}
+function turnH(h,deg){ // board rotated by deg before mapping
+  const t=deg*Math.PI/180,c=Math.cos(t),s=Math.sin(t);
+  return [h[0]*c+h[1]*s,-h[0]*s+h[1]*c,h[2],h[3]*c+h[4]*s,-h[3]*s+h[4]*c,h[5],h[6]*c+h[7]*s,-h[6]*s+h[7]*c,h[8]];
+}
 function detectBoard(d,W,H){
   const fail=msg=>({ok:false,msg});
   const cls=classify(d,W,H),bin=new Uint8Array(W*H);let any=0;
@@ -728,29 +780,35 @@ function detectBoard(d,W,H){
   let x0=W,x1=0,y0=H,y1=0;for(const k of comp){const x=k%W,y=(k/W)|0;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
   const mx=(x1-x0)*.08,my=(y1-y0)*.08,bx0=x0-mx,bx1=x1+mx,by0=y0-my,by1=y1+my;
   if(x1-x0<W*.1||y1-y0<H*.1) return fail('Scheibe zu klein im Bild – Handy näher ran.');
-  const cx=(x0+x1)/2,cy=(y0+y1)/2,Rmax=Math.hypot(x1-x0,y1-y0)*.75,N=360,dbl=[],tre=[];
-  for(let k=0;k<N;k++){
-    const th=k*360/N,dx=Math.sin(th*Math.PI/180),dy=-Math.cos(th*Math.PI/180),runs=[];let cur=null,gap=0;
-    for(let s=2;s<Rmax;s+=.5){
-      const x=Math.round(cx+dx*s),y=Math.round(cy+dy*s);if(x<0||y<0||x>=W||y>=H||x<bx0||x>bx1||y<by0||y>by1)break;
-      const c=cls[y*W+x];
-      if(c){if(!cur||gap>4){cur={a:s,b:s,n:[0,0,0]};runs.push(cur);}cur.b=s;cur.n[c]++;gap=0;}else gap++;
-    }
-    const ok=runs.filter(r=>r.b-r.a>=1&&r.n[1]+r.n[2]>=3);
-    const pt=r=>{const m=(r.a+r.b)/2,c=r.n[1]>=r.n[2]?1:2;return {c,pur:r.n[c]/(r.n[1]+r.n[2]),m,th,x:cx+dx*m,y:cy+dy*m};};
-    const D=ok[ok.length-1];let T=null;
-    if(D){const dm=(D.a+D.b)/2;for(let q=ok.length-2;q>=0;q--){const m=(ok[q].a+ok[q].b)/2;if(m<=.38*dm)break;if(m<.82*dm){T=ok[q];break;}}}
-    dbl.push(D?pt(D):null);tre.push(T?pt(T):null);
-  }
-  // drop rays whose "double ring" is off the smooth outline (flights, objects next to the board)
-  const med=dbl.map((p,k)=>{if(!p)return 0;const a=[];for(let o=-6;o<=6;o++){const q=dbl[(k+o+N)%N];if(q)a.push(q.m);}a.sort((x,y)=>x-y);return a[a.length>>1];});
-  dbl.forEach((p,k)=>{if(p&&Math.abs(p.m-med[k])>.1*med[k]){dbl[k]=null;tre[k]=null;}});
+  const inBox=(x,y)=>x>=0&&y>=0&&x<W&&y<H&&x>=bx0&&x<=bx1&&y>=by0&&y<=by1;
+  // runs of red/green along a line, from a to b in steps
+  const runsAlong=(f,a,b,st)=>{const runs=[];let cur=null,gap=0;
+    for(let s=a;s<b;s+=st){const [fx,fy]=f(s),x=Math.round(fx),y=Math.round(fy);if(!inBox(x,y))break;const c=cls[y*W+x];
+      if(c){if(!cur||gap>4){cur={a:s,b:s,n:[0,0,0]};runs.push(cur);}cur.b=s;cur.n[c]++;gap=0;}else gap++;}
+    return runs.filter(r=>r.n[1]+r.n[2]>=3);};
+  // pass 1: outer edge of the double ring along rays from the middle of the coloured area
+  const cx=(x0+x1)/2,cy=(y0+y1)/2,Rmax=Math.hypot(x1-x0,y1-y0)*.75,edge=[];
+  for(let k=0;k<360;k++){const t=k*Math.PI/180,dx=Math.sin(t),dy=-Math.cos(t);
+    const rs=runsAlong(s=>[cx+dx*s,cy+dy*s],2,Rmax,.5);const D=rs[rs.length-1];if(D&&D.b-D.a>=1)edge.push({s:D.b,x:cx+dx*D.b,y:cy+dy*D.b});}
+  if(edge.length<120) return fail('Scheibe nicht gefunden.');
+  const keep=edge.filter((e,k)=>{const a=[];for(let o=-6;o<=6;o++)a.push(edge[(k+o+edge.length)%edge.length].s);a.sort((x,y)=>x-y);const m=a[6];return Math.abs(e.s-m)<.08*m;});
+  const E=fitEllipse(keep.map(e=>[e.x,e.y]));
+  if(!E||Math.min(E.a1,E.a2)<8) return fail('Scheibe nicht gefunden.');
+  const c1=Math.cos(E.th),s1=Math.sin(E.th);
+  const toImg=(u,v)=>[E.cx+E.a1*u*c1-E.a2*v*s1,E.cy+E.a1*u*s1+E.a2*v*c1]; // ellipse → unit circle (outer double edge = 1)
+  // pass 2: walk the rings in the "un-squashed" board, where every segment is about 18° wide
+  const N=720,st=.5/Math.max(E.a1,E.a2),dbl=[],tre=[];
+  for(let k=0;k<N;k++){const th=k*360/N,t=th*Math.PI/180,u=Math.sin(t),v=-Math.cos(t);
+    const rs=runsAlong(s=>toImg(u*s,v*s),.15,1.15,st);
+    const pt=r=>{const m=(r.a+r.b)/2,c=r.n[1]>=r.n[2]?1:2,[x,y]=toImg(u*m,v*m);return {c,pur:r.n[c]/(r.n[1]+r.n[2]),th,x,y};};
+    let D=null,T=null;for(const r of rs){const m=(r.a+r.b)/2;if(m>.8&&m<1.12)D=r;else if(m>.48&&m<.76)T=r;}
+    dbl.push(D?pt(D):null);tre.push(T?pt(T):null);}
   const TD=ringTransitions(dbl);
   if(TD.length<10) return fail('Segmente nicht erkannt – mehr Licht oder Handy gerader halten.');
-  // anchor: red segment nearest to the top is the 20; its right border is border 0
-  const L=TD.length;let anc=-1,bd=1e9;
+  // anchor: red segment nearest to the top of the image is the 20; its right border is border 0
+  const L=TD.length,ia=t=>(Math.atan2(t.x-E.cx,-(t.y-E.cy))*180/Math.PI+360)%360;let anc=-1,bd=1e9;
   for(let i=0;i<L;i++){const a=TD[i],b=TD[(i+1)%L];if(a.type!=='GR'||b.type!=='RG')continue;
-    const span=(b.th-a.th+360)%360;if(span>45)continue;const mid=(a.th+span/2)%360,dd=Math.min(mid,360-mid);if(dd<bd){bd=dd;anc=(i+1)%L;}}
+    if((b.th-a.th+360)%360>40)continue;const aa=ia(a),sp=(ia(b)-aa+360)%360,mid=(aa+sp/2)%360,dd=Math.min(mid,360-mid);if(dd<bd){bd=dd;anc=(i+1)%L;}}
   if(anc<0) return fail('Segment 20 nicht gefunden.');
   TD[anc].j=0;let j=0;
   for(let m=1;m<L;m++){const p=TD[(anc+m-1)%L],t=TD[(anc+m)%L],dth=(t.th-p.th+360)%360;
@@ -758,24 +816,35 @@ function detectBoard(d,W,H){
     if(s%2!==want){s+=dth/18>s?1:-1;if(s<1)s+=2;}
     j+=s;if(j>19)break;t.j=j;}
   const src=[],dst=[],dbg=[];
-  const add=(jj,r,t)=>{const a=(jj*18+9)*Math.PI/180;src.push([r/170*Math.sin(a),-r/170*Math.cos(a)]);dst.push([t.x/W,t.y/H]);dbg.push([t.x/W,t.y/H]);};
+  const add=(jj,r,t)=>{const a=(jj*18+9)*Math.PI/180;src.push([r/170*Math.sin(a),-r/170*Math.cos(a)]);dst.push([t.x/W,t.y/H]);};
   for(const t of TD)if(t.j!=null)add(t.j,166,t);
-  for(const t of ringTransitions(tre)){let bj=null,b2=7;
+  for(const t of ringTransitions(tre)){let bj=null,b2=6;
     for(const u of TD)if(u.j!=null&&u.type===t.type){const dd=Math.abs((t.th-u.th+540)%360-180);if(dd<b2){b2=dd;bj=u.j;}}
     if(bj!=null)add(bj,103,t);}
   if(src.length<10) return fail('Zu wenige Segmentgrenzen erkannt.');
-  let h=homogLS(src,dst);if(!h) return fail('Lage nicht berechenbar.');
-  // one robust refit without the worst outliers
-  const res=src.map((p,i)=>{const [u,v]=apply(h,p[0],p[1]);return Math.hypot((u-dst[i][0])*W,(v-dst[i][1])*H);});
-  const lim=Math.max(1.5,2.5*[...res].sort((a,b)=>a-b)[res.length>>1]);
-  const keep=res.map(r=>r<=lim);
-  if(keep.filter(Boolean).length>=10){const h2=homogLS(src.filter((_,i)=>keep[i]),dst.filter((_,i)=>keep[i]));if(h2)h=h2;}
-  // check: rings and singles must show the expected colours where the fit puts them
-  const at=(bx,by)=>{const [u,v]=apply(h,bx/170,by/170),x=Math.round(u*W),y=Math.round(v*H);if(x<1||y<1||x>=W-1||y>=H-1)return -1;
+  const robust=(S,D)=>{let h=homogLS(S,D);if(!h) return null;
+    const res=S.map((p,i)=>{const [u,v]=apply(h,p[0],p[1]);return Math.hypot((u-D[i][0])*W,(v-D[i][1])*H);});
+    const lim=Math.max(1.5,2.5*[...res].sort((a,b)=>a-b)[res.length>>1]),k=res.map(r=>r<=lim);
+    if(k.filter(Boolean).length>=10){const h2=homogLS(S.filter((_,i)=>k[i]),D.filter((_,i)=>k[i]));if(h2)h=h2;}
+    return h;};
+  let h=robust(src,dst);if(!h) return fail('Lage nicht berechenbar.');
+  const cAt=(bx,by)=>{const [u,v]=apply(h,bx/170,by/170),x=Math.round(u*W),y=Math.round(v*H);if(x<1||y<1||x>=W-1||y>=H-1)return -1;
     const n=[0,0,0];for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++)n[cls[(y+oy)*W+x+ox]]++;return n.indexOf(Math.max(...n));};
+  // refine twice: walk both rings in board angles and use every colour change at its exact border
+  for(let it=0;it<2;it++){const S2=[],D2=[];
+    for(const R of [166,103]){let pc=0,pa=0;
+      for(let k=0;k<=1440;k++){const a=k*.25,t=a*Math.PI/180,c=cAt(R*Math.sin(t),-R*Math.cos(t));if(c<=0){continue;}
+        if(pc&&c!==pc&&a-pa<1.5){const am=(a+pa)/2,jj=Math.round((am-9)/18),bdA=jj*18+9;
+          if(Math.abs(am-bdA)<6){const tb=bdA*Math.PI/180,tm=am*Math.PI/180,[u,v]=apply(h,R/170*Math.sin(tm),-R/170*Math.cos(tm));
+            S2.push([R/170*Math.sin(tb),-R/170*Math.cos(tb)]);D2.push([u,v]);}}
+        pc=c;pa=a;}}
+    if(S2.length<20)break;const h2=robust(S2,D2);if(h2)h=h2;else break;}
+  for(const q of dst)dbg.push(q);
+  {const t=uprightTurn(h,W,H);if(t)h=turnH(h,t);}
+  // check: rings and singles must show the expected colours where the fit puts them
   let hit=0,tot=0;
   for(let i=0;i<20;i++){const a=i*18*Math.PI/180,s=Math.sin(a),c=-Math.cos(a),col=i%2?2:1;
-    for(const [r,want] of [[166,col],[103,col],[134,0],[60,0]]){tot++;if(at(r*s,r*c)===want)hit++;}}
+    for(const [r,want] of [[166,col],[103,col],[134,0],[60,0]]){tot++;if(cAt(r*s,r*c)===want)hit++;}}
   const score=hit/tot;
   if(score<.72) return fail(`Scheibe unsicher erkannt (${Math.round(score*100)} %).`);
   const pts=BOARD_PTS.map(([x,y])=>apply(h,x/170,y/170));
@@ -1046,7 +1115,7 @@ $('#wSetup').onclick=()=>{$('#winM').classList.remove('on');show('setup');render
 $('#wAgain').onclick=()=>{$('#winM').classList.remove('on');newGame();enterGame();};
 
 renderSetup();
-window.DS={simAvg,botSigma,hiFrom,frameFrom,findDart,ensureProc,get vp(){return vp},computeCal,detectBoard,boardSVG,scoreAt,route,homog,apply,tipOf,largestBlob,cal,get G(){return G},S,det};
+window.DS={LOG,simAvg,botSigma,hiFrom,frameFrom,findDart,ensureProc,get vp(){return vp},computeCal,detectBoard,boardSVG,scoreAt,route,homog,apply,tipOf,largestBlob,cal,get G(){return G},S,det};
 }
 </script>
 </body>
