@@ -724,6 +724,9 @@ function ringTransitions(seq){
   for(let i=0;i<L;i++){const j=(i+1)%L,p=v[i],q=v[j];if(c[i]===c[j])continue;
     const dth=(q.th-p.th+360)%360;if(dth>6)continue;
     out.push({type:c[i]===1?'RG':'GR',th:(p.th+dth/2)%360,x:(p.x+q.x)/2,y:(p.y+q.y)/2});}
+  // drop flicker: two changes a few degrees apart (a dart, a logo, a wire) cancel each other
+  for(let again=true;again&&out.length>2;){again=false;
+    for(let i=0;i<out.length;i++){const j=(i+1)%out.length;if((out[j].th-out[i].th+360)%360<7){out.splice(Math.max(i,j),1);out.splice(Math.min(i,j),1);again=true;break;}}}
   return out;
 }
 // connected red/green area that looks most like a ring: lots of BOTH colours
@@ -787,12 +790,28 @@ function detectBoard(d,W,H){
       if(c){if(!cur||gap>4){cur={a:s,b:s,n:[0,0,0]};runs.push(cur);}cur.b=s;cur.n[c]++;gap=0;}else gap++;}
     return runs.filter(r=>r.n[1]+r.n[2]>=3);};
   // pass 1: outer edge of the double ring along rays from the middle of the coloured area
-  const cx=(x0+x1)/2,cy=(y0+y1)/2,Rmax=Math.hypot(x1-x0,y1-y0)*.75,edge=[];
-  for(let k=0;k<360;k++){const t=k*Math.PI/180,dx=Math.sin(t),dy=-Math.cos(t);
-    const rs=runsAlong(s=>[cx+dx*s,cy+dy*s],2,Rmax,.5);const D=rs[rs.length-1];if(D&&D.b-D.a>=1)edge.push({s:D.b,x:cx+dx*D.b,y:cy+dy*D.b});}
-  if(edge.length<120) return fail('Scheibe nicht gefunden.');
-  const keep=edge.filter((e,k)=>{const a=[];for(let o=-6;o<=6;o++)a.push(edge[(k+o+edge.length)%edge.length].s);a.sort((x,y)=>x-y);const m=a[6];return Math.abs(e.s-m)<.08*m;});
-  const E=fitEllipse(keep.map(e=>[e.x,e.y]));
+  const Rmax=Math.hypot(x1-x0,y1-y0)*.75;
+  // outer edge of the double ring along rays: the outermost coloured ring that has a treble ring
+  // inside it at the right distance (decorative red stripes on a surround have none)
+  const edges=(cx,cy)=>{const edge=[];
+    for(let k=0;k<360;k++){const t=k*Math.PI/180,dx=Math.sin(t),dy=-Math.cos(t);
+      const rs=runsAlong(s=>[cx+dx*s,cy+dy*s],2,Rmax,.5).filter(r=>r.b-r.a>=.5);
+      const mid=r=>(r.a+r.b)/2,inner=(i,j)=>{const q=mid(rs[j])/mid(rs[i]);return q>.52&&q<.74;};
+      // a double ring has a treble ring inside it, and that treble ring has none of its own
+      // (a stripe outside the board would have the double ring at that distance, which has the treble)
+      for(let i=rs.length-1;i>0;i--){let ok=false;
+        for(let j=0;j<i&&!ok;j++) if(inner(i,j)){ok=true;for(let k=0;k<j;k++) if(inner(j,k)){ok=false;break;}}
+        if(ok){edge.push({s:rs[i].b,x:cx+dx*rs[i].b,y:cy+dy*rs[i].b});break;}}}
+    return edge;};
+  // robust ellipse: best of many random 6-point fits, then refit on its inliers
+  // robust ellipse: fit, then repeatedly drop the points that fit worst (stripes, darts, gaps)
+  const ransac=P=>{let Q=P,E=fitEllipse(Q);
+    const res=(E,[x,y])=>{const c=Math.cos(E.th),s=Math.sin(E.th),u=((x-E.cx)*c+(y-E.cy)*s)/E.a1,v=(-(x-E.cx)*s+(y-E.cy)*c)/E.a2;return Math.abs(Math.hypot(u,v)-1);};
+    for(let it=0;it<6&&E;it++){const r=Q.map(p=>res(E,p)),srt=[...r].sort((a,b)=>a-b),lim=Math.max(.012,srt[Math.floor(srt.length*.8)]);
+      const Q2=Q.filter((p,k)=>r[k]<=lim);if(Q2.length<40)break;Q=Q2;E=fitEllipse(Q);}
+    return E;};
+  let E=null,ocx=(x0+x1)/2,ocy=(y0+y1)/2;
+  for(let round=0;round<2;round++){const ed=edges(ocx,ocy);if(ed.length<60)break;const keep=ed.filter((e,k)=>{const a=[];for(let o=-6;o<=6;o++)a.push(ed[(k+o+ed.length)%ed.length].s);a.sort((x,y)=>x-y);return Math.abs(e.s-a[6])<.08*a[6];});const e=ransac(keep.map(q=>[q.x,q.y]));if(!e)break;E=e;ocx=E.cx;ocy=E.cy;}
   if(!E||Math.min(E.a1,E.a2)<8) return fail('Scheibe nicht gefunden.');
   const c1=Math.cos(E.th),s1=Math.sin(E.th);
   const toImg=(u,v)=>[E.cx+E.a1*u*c1-E.a2*v*s1,E.cy+E.a1*u*s1+E.a2*v*c1]; // ellipse → unit circle (outer double edge = 1)
@@ -801,7 +820,10 @@ function detectBoard(d,W,H){
   for(let k=0;k<N;k++){const th=k*360/N,t=th*Math.PI/180,u=Math.sin(t),v=-Math.cos(t);
     const rs=runsAlong(s=>toImg(u*s,v*s),.15,1.15,st);
     const pt=r=>{const m=(r.a+r.b)/2,c=r.n[1]>=r.n[2]?1:2,[x,y]=toImg(u*m,v*m);return {c,pur:r.n[c]/(r.n[1]+r.n[2]),th,x,y};};
-    let D=null,T=null;for(const r of rs){const m=(r.a+r.b)/2;if(m>.8&&m<1.12)D=r;else if(m>.48&&m<.76)T=r;}
+    let D=null,T=null,dd=1e9,dt=1e9;for(const r of rs){const m=(r.a+r.b)/2,w=r.n[1]+r.n[2];
+      // the ring nearest to where the double / treble belongs (logos and stripes next to it lose)
+      const ed=Math.abs(m-.976)-w*st*.15,et=Math.abs(m-.606)-w*st*.15;
+      if(m>.84&&m<1.08&&ed<dd){dd=ed;D=r;}if(m>.5&&m<.72&&et<dt){dt=et;T=r;}}
     dbl.push(D?pt(D):null);tre.push(T?pt(T):null);}
   const TD=ringTransitions(dbl);
   if(TD.length<10) return fail('Segmente nicht erkannt – mehr Licht oder Handy gerader halten.');
@@ -865,22 +887,37 @@ async function runAuto(tries=8,quiet=false){
   try{
     if(!stream&&(quiet||!await startCam())){if(!quiet)autoMsg('Kamera nicht verfügbar.');return false;}
     if(!quiet)autoMsg('Suche die Scheibe …');
-    let best=null,last=null;
+    let best=null,last=null,cur=-1;
     for(let t=0;t<tries;t++){
       await new Promise(r=>setTimeout(r,t?250:700));
       const f=grabAuto();if(!f) continue;
+      if(cur<0)cur=calFresh&&cal.saved?calScore(f):0;
+      if(quiet&&cur>=.8) return true; // the saved calibration still fits: leave it alone
       const r=detectBoard(f.d,f.W,f.H);last=r;
       if(r.ok&&(!best||r.score>best.score))best=r;
       if(best&&best.score>.93)break;
     }
     if(!best||(quiet&&best.score<.85)){if(!quiet)autoMsg((last?.msg||'Kein Kamerabild.')+' Du kannst die Punkte auch von Hand ziehen.');return false;}
-    cal.pts=best.pts;computeCal();
-    if(S.rot)rotCal(S.rot); // keep the user's "where is the 20" correction
+    if(cur>=.8&&best.score<cur+.04){ // keep a calibration that fits as well (and any ⟲/⟳ correction in it)
+      if(!quiet)autoMsg(`Scheibe passt zur gespeicherten Einstellung (${Math.round(cur*100)} %). Steht die gelbe 20 nicht auf der echten 20? Mit ⟲ / ⟳ verschieben.`);
+      return true;}
+    cal.pts=best.pts;computeCal();calFresh=true;if(S.cv!==2){S.cv=2;S.rot=0;saveS();}
     placeHandles();autoDbg={pts:best.dbg,t:performance.now()};
     store.set('ds.cal',cal.pts);cal.saved=true;
     if(!quiet)autoMsg(`Scheibe erkannt (${Math.round(best.score*100)} % Übereinstimmung) und gespeichert. Steht die gelbe 20 nicht auf der echten 20? Mit ⟲ / ⟳ verschieben.`);
     return true;
   }finally{autoBusy=false;}
+}
+// how well the current calibration matches a camera frame (same check as the detection)
+let calFresh=S.cv===2; // calibrations from older versions are always replaced once
+function calScore(f){
+  if(!cal.ok) return 0;const cls=classify(f.d,f.W,f.H);
+  const at=(x,y)=>{const [u,v]=apply(cal.b2i,x,y),X=Math.round(u*f.W),Y=Math.round(v*f.H);if(X<1||Y<1||X>=f.W-1||Y>=f.H-1)return -1;
+    const n=[0,0,0];for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++)n[cls[(Y+oy)*f.W+X+ox]]++;return n.indexOf(Math.max(...n));};
+  let hit=0,tot=0;
+  for(let i=0;i<20;i++){const a=i*18*Math.PI/180,sn=Math.sin(a),c=-Math.cos(a),col=i%2?2:1;
+    for(const [r,want] of [[166,col],[103,col],[134,0],[60,0]]){tot++;if(at(r*sn,r*c)===want)hit++;}}
+  return hit/tot;
 }
 function rotCal(deg){
   if(!cal.ok) return;const f=deg*Math.PI/180,c=Math.cos(f),s=Math.sin(f);
@@ -900,7 +937,7 @@ $('#camStart').onclick=()=>startCam();
 $('#autoBtn').onclick=()=>runAuto();
 $('#rotL').onclick=()=>rotUser(-36);
 $('#rotR').onclick=()=>rotUser(36);
-$('#calReset').onclick=()=>{cal.pts=DEF_PTS.map(p=>p.slice());S.rot=0;saveS();computeCal();placeHandles();};
+$('#calReset').onclick=()=>{cal.pts=DEF_PTS.map(p=>p.slice());S.rot=0;calFresh=false;saveS();computeCal();placeHandles();};
 $('#sTip').onchange=e=>{S.tip=e.target.value;saveS();};
 $('#sThr').oninput=e=>{S.thr=60+10-(+e.target.value);saveS();};
 $('#sDebug').onchange=e=>{S.debug=e.target.checked;saveS();};
@@ -1115,7 +1152,7 @@ $('#wSetup').onclick=()=>{$('#winM').classList.remove('on');show('setup');render
 $('#wAgain').onclick=()=>{$('#winM').classList.remove('on');newGame();enterGame();};
 
 renderSetup();
-window.DS={LOG,simAvg,botSigma,hiFrom,frameFrom,findDart,ensureProc,get vp(){return vp},computeCal,detectBoard,boardSVG,scoreAt,route,homog,apply,tipOf,largestBlob,cal,get G(){return G},S,det};
+window.DS={classify,LOG,simAvg,botSigma,hiFrom,frameFrom,findDart,ensureProc,get vp(){return vp},computeCal,detectBoard,boardSVG,scoreAt,route,homog,apply,tipOf,largestBlob,cal,get G(){return G},S,det};
 }
 </script>
 </body>
