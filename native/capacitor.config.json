@@ -1,0 +1,10 @@
+{
+  "appId": "io.github.felixkretschicmyk.darts",
+  "appName": "Darts",
+  "webDir": "www",
+  "backgroundColor": "#0b0d0c",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0b0d0c"
+  }
+}

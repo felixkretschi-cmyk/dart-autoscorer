@@ -9,9 +9,16 @@
 <meta name="theme-color" content="#0b0d0c">
 <title>Dart Autoscorer</title>
 <meta name="description" content="Dart-Autoscoring über die Handykamera: erkennt geworfene Pfeile, zählt 501 Double Out herunter und lässt dich gegen Bots mit einstellbarem Average spielen.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<meta name="apple-mobile-web-app-title" content="Darts">
+<meta name="application-name" content="Darts">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <style>
+@font-face{font-family:'Barlow';font-style:normal;font-weight:400;font-display:swap;src:url(fonts/barlow-400.woff2) format('woff2')}
+@font-face{font-family:'Barlow';font-style:normal;font-weight:600;font-display:swap;src:url(fonts/barlow-600.woff2) format('woff2')}
+@font-face{font-family:'Barlow Condensed';font-style:normal;font-weight:600;font-display:swap;src:url(fonts/barlowcond-600.woff2) format('woff2')}
+@font-face{font-family:'Barlow Condensed';font-style:normal;font-weight:800;font-display:swap;src:url(fonts/barlowcond-800.woff2) format('woff2')}
 :root{--bg:#0b0d0c;--panel:#161a18;--panel2:#1f2421;--line:#2c3330;--ink:#f4ecd8;--mute:#a7a091;--red:#e0313a;--green:#13a35c;--gold:#ffd23f;color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,system-ui,-apple-system,sans-serif;-webkit-tap-highlight-color:transparent}
@@ -124,6 +131,10 @@ th{color:var(--mute);font-weight:600;font-size:14px}
 
 <!-- ============ SETUP ============ -->
 <section id="setup" class="scr on">
+  <div id="installTip" style="display:none;background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-bottom:10px">
+    <b>Als App aufs iPhone:</b> unten in Safari auf <b>Teilen</b> <span aria-hidden="true">⎋</span> tippen → <b>„Zum Home-Bildschirm“</b>. Dann startet Darts wie eine normale App, im Vollbild und auch ohne Internet.
+    <button id="installX" style="float:right;margin-top:6px;padding:4px 10px">OK</button>
+  </div>
   <div class="hero">
     <div id="heroBoard"></div>
     <div>
@@ -1301,6 +1312,12 @@ $('#wSetup').onclick=()=>{$('#winM').classList.remove('on');show('setup');render
 $('#wAgain').onclick=()=>{$('#winM').classList.remove('on');newGame();enterGame();};
 
 renderSetup();
+{const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  const standalone=navigator.standalone||matchMedia('(display-mode: standalone)').matches;
+  if(ios&&!standalone&&!window.Capacitor&&!store.get('ds.instTip',false))$('#installTip').style.display='block';
+  $('#installX').onclick=()=>{store.set('ds.instTip',true);$('#installTip').style.display='none';};}
+if('serviceWorker' in navigator&&location.protocol==='https:'&&!window.Capacitor)
+  navigator.serviceWorker.register('sw.js').catch(()=>{});
 window.DS={buildReport,REP,learnDart,get dartVecs(){return dartVecs},set dartVecs(v){dartVecs=v},classify,LOG,simAvg,botSigma,hiFrom,frameFrom,findDart,ensureProc,get vp(){return vp},computeCal,detectBoard,boardSVG,scoreAt,route,homog,apply,tipOf,largestBlob,cal,get G(){return G},S,det};
 }
 </script>
