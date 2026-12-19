@@ -526,7 +526,7 @@ function hiFrom(src,sw,sh){
 const grabHi=()=>hiFrom(video,video.videoWidth,video.videoHeight);
 function setRef(c){ref=c;refHi=c?grabHi():null;}
 /* ---------- report: keep what the camera saw for the last darts ---------- */
-const APPV='2026-12-18b';
+const APPV='2026-12-19a';
 const REP=[];let repLastReject=0;
 const jcv=document.createElement('canvas');
 function toJpeg(f,q=.82){if(!f)return null;jcv.width=f.W;jcv.height=f.H;const x=jcv.getContext('2d');
@@ -725,10 +725,16 @@ function findDart(cur,refF,curHi,refH,opt={}){
   if(blob.length<minD*.5) return {c,none:true};
   // a dart changes one place; light or camera exposure changes many places at once
   if(c-blob.length>Math.max(minD,.8*blob.length)) return {c,none:true,light:true,n:blob.length};
-  // far bigger than a dart: a light or exposure change over a whole area
-  if(blob.length>4.5*dartA) return {c,none:true,light:true,n:blob.length};
   // the dart's shadow belongs to the change but not to the dart: leave it out when finding the point
   const solid=blob.filter(i=>!sh[i]),body=solid.length>=Math.max(minD*.5,blob.length*.5)?solid:blob;
+  // far bigger than a dart: a light or exposure change over a whole area. Not counted: the dart's shadow
+  // (a ring light casts long ones), and a long thin change is a dart seen close up, not a lamp
+  if(solid.length>4.5*dartA){
+    let mx=0,my=0;for(const i of solid){mx+=i%PW;my+=(i/PW)|0;}mx/=solid.length;my/=solid.length;
+    let a=0,b=0,d=0;for(const i of solid){const x=i%PW-mx,y=((i/PW)|0)-my;a+=x*x;b+=y*y;d+=x*y;}
+    const tr=(a+b)/2,q=Math.sqrt(Math.max(0,tr*tr-(a*b-d*d))),thin=(tr+q)>9*Math.max(1e-9,tr-q); // length ≥ 3× width
+    if(!thin||solid.length>9*dartA) return {c,none:true,light:true,n:blob.length};
+  }
   let tip=tipOf(body,PW,S.tip,dm,S.thr,vp);
   // plausibility: a "tip" far off the board while the other end sits on it is the flight
   if(S.tip==='auto'&&tip.ends.length===2){
