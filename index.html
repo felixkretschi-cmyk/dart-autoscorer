@@ -614,7 +614,18 @@ function refineTip(t,sx,sy,L,cur,ref0,o){
   const d4=(x,y)=>{x=Math.round(x-.5);y=Math.round(y-.5);if(x<0||y<0||x>=W-1||y>=H-1)return 0;const c=[0,0,0],r=[0,0,0];
     for(let ch=0;ch<3;ch++){const j=(y*W+x)*4+ch,J=j+W*4;c[ch]=(a[j]+a[j+4]+a[J]+a[J+4])/4;r[ch]=(b[j]+b[j+4]+b[J]+b[J+4])/4;}
     if(shade(c,r))return 0;return Math.max(Math.abs(c[0]-r[0]-o[0]),Math.abs(c[1]-r[1]-o[1]),Math.abs(c[2]-r[2]-o[2]));};
-  const p95=f=>{const ns=[];for(let i=0;i<600;i++)ns.push(f(1+Math.random()*(W-3),1+Math.random()*(H-3)));ns.sort((p,q)=>p-q);return ns[570];};
+  // Use a fixed, evenly spaced sample of the frame. Random samples made the
+  // noise threshold vary from frame to frame, which could move the detected tip
+  // even when the dart and lighting had not changed.
+  const p95=f=>{
+    const ns=[],cols=30,rows=20;
+    for(let gy=0;gy<rows;gy++)for(let gx=0;gx<cols;gx++){
+      const x=1+(gx+.5)*(W-2)/cols,y=1+(gy+.5)*(H-2)/rows;
+      ns.push(f(x,y));
+    }
+    ns.sort((p,q)=>p-q);
+    return ns[Math.floor((ns.length-1)*.95)];
+  };
   const n1=p95(d1),calm=n1*1.4<Math.max(12,S.thr*.45),dAt=calm?d1:d4;
   const x0=(t.x+.5)*k-sx*3*k,y0=(t.y+.5)*k-sy*3*k,low=calm?Math.max(12,S.thr*.45):Math.max(10,S.thr*.4,p95(d4)*1.4),band=Math.max(2,1.5*k),maxS=(L*.45+6)*k;
   let last=-1,miss=0,lat=0,latAt=0;
@@ -630,8 +641,20 @@ function refineTip(t,sx,sy,L,cur,ref0,o){
 // find the new dart between two frames; returns {none} or {tip,blob,bx,by}
 // how a dart looks from this camera: board-plane offset from the flight end to the point (learned from clearly seen darts)
 let dartVecs=store.get('ds.dv',[]);
-function dartVec(){if(dartVecs.length<3)return null;const m=k=>[...dartVecs].map(v=>v[k]).sort((a,b)=>a-b)[dartVecs.length>>1];return [m(0),m(1)];}
-function learnDart(tip){if(!tip||tip.occ||!tip.fb)return;dartVecs.push([tip.bx-tip.fb[0],tip.by-tip.fb[1]]);if(dartVecs.length>12)dartVecs.shift();store.set('ds.dv',dartVecs);}
+// Two clearly visible darts are enough for a first estimate; use a component-wise
+// median (the mean for two samples) so one unusual throw cannot dominate it.
+function dartVec(){
+  if(dartVecs.length<2)return null;
+  const m=k=>{const a=dartVecs.map(v=>v[k]).sort((p,q)=>p-q),n=a.length;
+    return n%2?a[n>>1]:(a[n/2-1]+a[n/2])/2;};
+  return [m(0),m(1)];
+}
+function learnDart(tip){
+  if(!tip||tip.occ||!tip.fb)return;
+  const v=[tip.bx-tip.fb[0],tip.by-tip.fb[1]],len=Math.hypot(v[0],v[1]);
+  if(!Number.isFinite(len)||len<20||len>180)return;
+  dartVecs.push(v);if(dartVecs.length>12)dartVecs.shift();store.set('ds.dv',dartVecs);
+}
 function findDart(cur,refF,curHi,refH,opt={}){
   const {bin,dm,c,o,sh}=diffBin(cur,refF,S.thr,true);
   if(opt.excl)for(const i of opt.excl)bin[i]=0;
