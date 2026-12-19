@@ -18,8 +18,8 @@ jobs:
     name: App bauen
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - name: Web-App ins iOS-Projekt kopieren
@@ -41,8 +41,14 @@ jobs:
             -derivedDataPath build/dev CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -n 30
           mkdir -p Payload
           cp -R build/dev/Build/Products/Release-iphoneos/App.app Payload/
+          # check: web app, fonts, camera permission and icon are inside the app
+          for f in public/index.html public/fonts/barlow-400.woff2 public/icons/icon-192.png Assets.car; do
+            test -e "Payload/App.app/$f" || { echo "fehlt: $f"; exit 1; }; done
+          /usr/libexec/PlistBuddy -c 'Print :NSCameraUsageDescription' Payload/App.app/Info.plist
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' Payload/App.app/Info.plist
+          /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' Payload/App.app/Info.plist
           zip -qry Darts-unsigniert.ipa Payload
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: Darts-unsigniert-ipa
           path: native/ios/App/Darts-unsigniert.ipa
@@ -68,9 +74,9 @@ jobs:
             echo "TestFlight-Secrets fehlen – Upload wird übersprungen."
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: steps.check.outputs.ready == 'true'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         if: steps.check.outputs.ready == 'true'
         with:
           node-version: 22
