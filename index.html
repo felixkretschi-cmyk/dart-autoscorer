@@ -467,7 +467,7 @@ function drawOverlay(){
    works for any oblique phone position. The faint steel tip is then traced along the
    dart's axis with a lower threshold, so the entry point is not taken at the barrel. */
 const PW=480;let PH=0;const pcv=document.createElement('canvas');let pctx=null;
-let typN=300,ref=null,prev=null,mask=null,maskN=0,boardN=1,Rpx=100,dartA=300,maskKey='',lastBlob=null,vp=null;
+let typN=300,ref=null,prev=null,mask=null,maskF=null,maskN=0,boardN=1,Rpx=100,dartA=300,maskKey='',lastBlob=null,vp=null;
 // true when a turn was closed with "Weiter" while its darts are still in the board:
 // the next big change is the player pulling them out, not a new throw.
 let pullPending=false;
@@ -481,8 +481,13 @@ function ensureProc(sw,sh){
 }
 function buildMask(){
   // watch well beyond the board: darts in the doubles stick far out of it in an oblique view
-  mask=new Uint8Array(PW*PH);maskN=0;boardN=0;
-  for(let y=0;y<PH;y++)for(let x=0;x<PW;x++){const [bx,by]=apply(cal.i2b,(x+.5)/PW,(y+.5)/PH),r=Math.hypot(bx,by);if(r<320){mask[y*PW+x]=1;maskN++;if(r<170)boardN++;}}
+  mask=new Uint8Array(PW*PH);maskF=new Uint8Array(PW*PH);maskN=0;boardN=0;
+  // a new dart is also looked for wherever a flight can be: up to 170 mm in front of the board (camera's 3D pose);
+  // changes of light out there do not count for anything else
+  const C=camera(),inFront=(x,y)=>{if(!C)return false;const [e1,e2]=rays(C,x,y);
+    for(let h=40;h<=170;h+=26){const b1=-(e1.c+e1.A[2]*h),b2=-(e2.c+e2.A[2]*h),D=e1.A[0]*e2.A[1]-e1.A[1]*e2.A[0];if(Math.abs(D)<1e-9)continue;
+      const X=(b1*e2.A[1]-e1.A[1]*b2)/D,Y=(e1.A[0]*b2-b1*e2.A[0])/D;if(X*X+Y*Y<185*185)return true;}return false;};
+  for(let y=0;y<PH;y++)for(let x=0;x<PW;x++){const [bx,by]=apply(cal.i2b,(x+.5)/PW,(y+.5)/PH),r=Math.hypot(bx,by);if(r<320){mask[y*PW+x]=1;maskN++;if(r<170)boardN++;}if(r<320||inFront(x,y))maskF[y*PW+x]=1;}
   boardN=Math.max(1,boardN);
   // board radius in pixels and the area one dart roughly covers (≈1300 mm² incl. flight)
   const [ux,uy]=apply(cal.b2i,0,0),[vx,vy]=apply(cal.b2i,170,0),[wx,wy]=apply(cal.b2i,0,170);
@@ -539,12 +544,12 @@ function keep(kind,msg,r,before,after){
 // colour difference with global per-channel light compensation; dm = difference per pixel
 // a shadow darkens the board evenly in all colours; a dart has colours of its own
 function isShade(r,g,b,R,G,B){const q0=(r+2)/(R+2),q1=(g+2)/(G+2),q2=(b+2)/(B+2),lo=Math.min(q0,q1,q2),hi=Math.max(q0,q1,q2);return hi<.92&&lo>.4&&hi-lo<.08;}
-function diffBin(a,b,thr,wantBin){
-  const o=[0,0,0];
+function diffBin(a,b,thr,wantBin,mk){
+  const M=mk||mask,o=[0,0,0];
   for(let i=0,k=0;i<PW*PH;i++,k+=3)if(mask[i]){o[0]+=a[k]-b[k];o[1]+=a[k+1]-b[k+1];o[2]+=a[k+2]-b[k+2];}
   if(maskN){o[0]/=maskN;o[1]/=maskN;o[2]/=maskN;}
   const bin=wantBin?new Uint8Array(PW*PH):null,dm=wantBin?new Uint8Array(PW*PH):null,sh=wantBin?new Uint8Array(PW*PH):null;let c=0;
-  for(let i=0,k=0;i<PW*PH;i++,k+=3){if(!mask[i])continue;
+  for(let i=0,k=0;i<PW*PH;i++,k+=3){if(!M[i])continue;
     // blown-out light (LED strip, lamp) flickers: never a dart
     if((a[k]>242&&a[k+1]>242&&a[k+2]>242)||(b[k]>242&&b[k+1]>242&&b[k+2]>242))continue;
     const v=Math.max(Math.abs(a[k]-b[k]-o[0]),Math.abs(a[k+1]-b[k+1]-o[1]),Math.abs(a[k+2]-b[k+2]-o[2]));
@@ -600,7 +605,21 @@ function tipOf(pix,W,mode,dm,thr,vpt,force){
       for(let o=-1.5;o<=1.5;o+=.75){const x=Math.round(t.x+sx*s-sy*o),y=Math.round(t.y+sy*s+sx*o);if(x<0||y<0||x>=W||y>=PH)continue;const v=dm[y*W+x];if(v>m)m=v;}
       if(m>low){last=s;miss=0;}else if(++miss>3)break;}
     tx=t.x+sx*last;ty=t.y+sy*last;}
-  return {x:tx,y:ty,ends:[A,B],how,end:t,dir:[lo?-vx:vx,lo?-vy:vy],L};
+  // width along the dart (2 px steps from the point): a flight is wide, a shaft thin
+  const nb=Math.ceil(L/2)+1,wmin=new Float32Array(nb).fill(1e9),wmax=new Float32Array(nb).fill(-1e9);
+  for(let i=0;i<n;i++){const b=Math.min(nb-1,Math.floor((lo?T[i]-tmin:tmax-T[i])/2));if(Sp[i]<wmin[b])wmin[b]=Sp[i];if(Sp[i]>wmax[b])wmax[b]=Sp[i];}
+  const wid=[];for(let b=0;b<nb;b++)wid.push(wmax[b]>=wmin[b]?wmax[b]-wmin[b]+1:0);
+  // two points of the dart that can be measured: J where the flight starts (shaft ends), E the back of the flight
+  const nz=wid.filter(w=>w>0).sort((p,q)=>p-q),ws=nz.length?nz[Math.floor(nz.length*.3)]:1,wthr=Math.max(5,ws*2.2);
+  let fw=-1;for(let b=0;b<nb-1;b++)if(wid[b]>=wthr&&wid[b+1]>=wthr*.7){fw=b;break;}
+  const fx=lo?vx:-vx,fy=lo?vy:-vy,at=d=>({x:t.x+fx*d,y:t.y+fy*d});
+  let last=nb-1;while(last>0&&!wid[last])last--;
+  const feats={};
+  if(fw>=0){feats.J={...at(fw*2),ok:fw>=2&&wid[fw-1]>0&&wid[fw-2]>0};  // a visible shaft right before the flight
+    let wideEnd=false;for(let b=Math.max(0,last-2);b<=last;b++)if(wid[b]>=wthr*.7)wideEnd=true;
+    feats.E={...at(L),ok:wideEnd};}
+  else feats.J={...at(L),ok:true,noFlight:true};                         // no flight seen: the far end is where the shaft ends
+  return {x:tx,y:ty,ends:[A,B],how,end:t,dir:[lo?-vx:vx,lo?-vy:vy],L,wid,feats};
 }
 // trace the steel tip in the full-resolution frames along the dart's axis
 function refineTip(t,sx,sy,L,cur,ref0,o){
@@ -628,12 +647,70 @@ function refineTip(t,sx,sy,L,cur,ref0,o){
   return {x:(x0+sx*last-sy*latAt)/k-.5,y:(y0+sy*last+sx*latAt)/k-.5};
 }
 // find the new dart between two frames; returns {none} or {tip,blob,bx,by}
-// how a dart looks from this camera: board-plane offset from the flight end to the point (learned from clearly seen darts)
-let dartVecs=store.get('ds.dv',[]);
-function dartVec(){if(dartVecs.length<3)return null;const m=k=>[...dartVecs].map(v=>v[k]).sort((a,b)=>a-b)[dartVecs.length>>1];return [m(0),m(1)];}
-function learnDart(tip){if(!tip||tip.occ||!tip.fb)return;dartVecs.push([tip.bx-tip.fb[0],tip.by-tip.fb[1]]);if(dartVecs.length>12)dartVecs.shift();store.set('ds.dv',dartVecs);}
+/* ---------- 3D: where the camera stands, and how a dart sticks out of the board ----------
+   From the calibration (a homography) and the fact that the camera has square pixels with the
+   centre of the picture on its axis, the camera's position and direction follow. With that, a point
+   above the board (x, y in mm on the board, z in mm towards the camera) can be projected into the picture. */
+var camC=null,camKey=''; // var: also used by buildMask, which can run before this line
+function camera(){
+  if(!cal.ok)return null;const key=cal.pts.join(',')+'|'+PW+'x'+PH;if(key===camKey)return camC;camKey=key;camC=null;
+  const h=cal.b2i,W=PW,H=PH;
+  const c=k=>[W*h[k]-W/2*h[6+k],H*h[3+k]-H/2*h[6+k],h[6+k]],c0=c(0),c1=c(1),c2=c(2);
+  let f2=-(c0[0]*c1[0]+c0[1]*c1[1])/(c0[2]*c1[2]);
+  if(!(f2>(.3*W)**2&&f2<(6*W)**2))f2=(c0[0]**2+c0[1]**2-c1[0]**2-c1[1]**2)/(c1[2]**2-c0[2]**2);
+  if(!(f2>(.3*W)**2&&f2<(6*W)**2))return null;
+  const f=Math.sqrt(f2),k=v=>[v[0]/f,v[1]/f,v[2]],a=k(c0),b=k(c1),t0=k(c2);
+  let l=2/(Math.hypot(...a)+Math.hypot(...b));if(t0[2]*l<0)l=-l;
+  const r1=a.map(x=>x*l),r2=b.map(x=>x*l),t=t0.map(x=>x*l);
+  let r3=[r1[1]*r2[2]-r1[2]*r2[1],r1[2]*r2[0]-r1[0]*r2[2],r1[0]*r2[1]-r1[1]*r2[0]];
+  const camZ=-(r3[0]*t[0]+r3[1]*t[1]+r3[2]*t[2]);if(camZ<0)r3=r3.map(x=>-x); // +z = towards the camera
+  camC={f,r1,r2,r3,t,W,H};return camC;
+}
+function proj3(C,X,Y,Z){const q=i=>X*C.r1[i]+Y*C.r2[i]+Z*C.r3[i]+C.t[i],z=q(2);return [C.f*q(0)/z+C.W/2-.5,C.f*q(1)/z+C.H/2-.5];}
+// the two linear equations "point (X,Y,Z) appears at picture point (u,v)"
+function rays(C,u,v){const fx=u+.5-C.W/2,fy=v+.5-C.H/2,R=(r,i)=>r[i];
+  return [[0,fx],[1,fy]].map(([i,g])=>{const A=[C.f*C.r1[i]-g*C.r1[2],C.f*C.r2[i]-g*C.r2[2],C.f*C.r3[i]-g*C.r3[2]];return {A,c:C.f*C.t[i]-g*C.t[2]};});}
+// vectors from the point (on the board) to where the flight starts (J) and to the back of the flight (E), in mm;
+// learned from clearly seen darts
+const DART_V0={J:[0,-29,101],E:[0,-40,139]}; // a dart about 145 mm long, leaning up a little: used until a few darts were seen
+let dartV=store.get('ds.v4',null)||{},dartSamp={J:[],E:[]},dartSampKey='';
+function solveV(C,S,v0){ // least squares over all samples: (A·(P+v)) + c = 0
+  const M=[[0,0,0],[0,0,0],[0,0,0]],r=[0,0,0];
+  for(const s of S)for(const {A,c} of rays(C,s.F[0],s.F[1])){const rhs=-(c+A[0]*s.P[0]+A[1]*s.P[1]);
+    for(let i=0;i<3;i++){r[i]+=A[i]*rhs;for(let j=0;j<3;j++)M[i][j]+=A[i]*A[j];}}
+  // a pull towards the usual shape: decides what the picture cannot tell (the part along the line of sight)
+  const lam=.02*(M[0][0]+M[1][1]+M[2][2]);for(let i=0;i<3;i++){M[i][i]+=lam;r[i]+=lam*v0[i];}
+  const det=m=>m[0][0]*(m[1][1]*m[2][2]-m[1][2]*m[2][1])-m[0][1]*(m[1][0]*m[2][2]-m[1][2]*m[2][0])+m[0][2]*(m[1][0]*m[2][1]-m[1][1]*m[2][0]);
+  const D=det(M);if(!isFinite(D)||Math.abs(D)<1e-12)return null;
+  return [0,1,2].map(i=>det(M.map((row,k)=>row.map((x,j)=>j===i?r[k]:x)))/D);
+}
+function learnDart(tip){
+  const C=camera();if(!C||!tip||tip.occ||!tip.feats)return;
+  if(dartSampKey!==camKey){dartSamp={J:[],E:[]};dartSampKey=camKey;}
+  let ch=false;
+  for(const k of ['E']){const f=tip.feats[k];if(!f||!f.ok)continue;const S=dartSamp[k];
+    S.push({P:[tip.bx,tip.by],F:[f.x,f.y]});if(S.length>12)S.shift();
+    let v=solveV(C,S,DART_V0[k]);if(!v)continue;
+    // drop the sample that fits worst if it is far off (a badly seen dart), then solve again
+    if(S.length>=4){const res=S.map(s=>{const [x,y]=proj3(C,s.P[0]+v[0],s.P[1]+v[1],v[2]);return Math.hypot(x-s.F[0],y-s.F[1]);});
+      const w=res.indexOf(Math.max(...res)),med=[...res].sort((a,b)=>a-b)[res.length>>1];
+      if(res[w]>3*med+3){const v2=solveV(C,S.filter((_,i)=>i!==w),DART_V0[k]);if(v2)v=v2;}}
+    const L=Math.hypot(...v),L0=Math.hypot(...DART_V0[k]);if(L<L0*.45||L>L0*1.8||v[2]<L0*.2)continue; // not a dart's shape
+    dartV[k]=v;ch=true;}
+  if(ch)store.set('ds.v4',dartV);
+}
+function resetLearn(){dartV={};dartSamp={J:[],E:[]};store.del('ds.v4');store.del('ds.v3');}
+// where on the board is the point of a dart whose feature k (J or E) appears at picture point F
+function pointFromFeat(F,k){
+  const C=camera();if(!C)return null;const v=dartV[k]||DART_V0[k],[e1,e2]=rays(C,F.x,F.y);
+  // A·(P+v)+c=0 with P=(x,y,0)
+  const a11=e1.A[0],a12=e1.A[1],b1=-(e1.c+e1.A[0]*v[0]+e1.A[1]*v[1]+e1.A[2]*v[2]);
+  const a21=e2.A[0],a22=e2.A[1],b2=-(e2.c+e2.A[0]*v[0]+e2.A[1]*v[1]+e2.A[2]*v[2]);
+  const D=a11*a22-a12*a21;if(Math.abs(D)<1e-9)return null;
+  return [(b1*a22-a12*b2)/D,(a11*b2-b1*a21)/D];
+}
 function findDart(cur,refF,curHi,refH,opt={}){
-  const {bin,dm,c,o,sh}=diffBin(cur,refF,S.thr,true);
+  const {bin,dm,c,o,sh}=diffBin(cur,refF,S.thr,true,maskF);
   if(opt.excl)for(const i of opt.excl)bin[i]=0;
   const minD=Math.max(12,boardN*.0016);
   if(c<minD) return {c,none:true};
@@ -662,30 +739,73 @@ function findDart(cur,refF,curHi,refH,opt={}){
   if(curHi&&refH&&tip.dir){const r=refineTip(tip.end,tip.dir[0],tip.dir[1],tip.L,curHi,refH,o);if(r){tip.x=r.x;tip.y=r.y;tip.hi=true;}}
   let [bx,by]=apply(cal.i2b,(tip.x+.5)/PW,(tip.y+.5)/PH);
   // the point can be hidden behind a dart that is already in the board: the visible dart then stops at it.
-  // Follow the dart's line through the old dart: either the point shows again behind it, or it lies in the covered stretch.
+  // Follow the dart's line through the old dart: either the point shows again behind it, or it lies in the
+  // covered stretch. Where in that stretch follows from the flight: the learned 3D shape of a dart says
+  // where the point must be for the flight to appear where it does.
   if(tip.ends&&tip.ends.length===2&&tip.dir){
-    const F=tip.end===tip.ends[0]?tip.ends[1]:tip.ends[0];tip.fb=apply(cal.i2b,(F.x+.5)/PW,(F.y+.5)/PH);
-    if(opt.empty){const e=opt.empty,[ux,uy]=tip.dir;
-      const px=(s,q)=>{const x=Math.round(tip.x+ux*s-uy*q),y=Math.round(tip.y+uy*s+ux*q);return x<0||y<0||x>=PW||y>=PH?-1:y*PW+x;};
+    const F=tip.end===tip.ends[0]?tip.ends[1]:tip.ends[0];tip.F=F;
+    if(opt.empty){const e=opt.empty;
       const isOld=i=>{const k=i*3;return Math.max(Math.abs(refF[k]-e[k]),Math.abs(refF[k+1]-e[k+1]),Math.abs(refF[k+2]-e[k+2]))>S.thr*1.2;};
       const isNew=i=>bin[i]===1||dm[i]>S.thr*.8;
-      const row=s=>{let o=0,n=0;for(let q=-1;q<=1;q++){const i=px(s,q);if(i<0)continue;if(isNew(i))n++;else if(isOld(i))o++;}return {o,n};};
-      let a=-1;for(let s=0;s<=3;s+=.5)if(row(s).o>=2){a=s;break;}
-      if(a>=0){const maxJ=Math.max(8,Math.min(tip.L*.7,Rpx*.3));let b=-1,re=-1,miss=0;
-        for(let s=a;s<=a+maxJ;s+=.5){const r=row(s);
-          if(r.o>=1&&!r.n){b=s;continue;}
-          if(r.n>=1&&b>=0){re=s;miss=0;continue;}            // the point shows again behind the old dart
-          if(re>=0){if((miss+=.5)>2)break;continue;}
-          if(b>=0)break;}
-        let s2=-1;
-        if(re>=0)s2=re;
-        else if(b>a){const dv=dartVec();s2=(a+b)/2;
-          if(dv){const dl=Math.hypot(dv[0],dv[1]);let lo=a,hi=b; // the learned length, kept inside the covered stretch
-            for(let it=0;it<20;it++){const m=(lo+hi)/2,[qx,qy]=apply(cal.i2b,(tip.x+ux*m+.5)/PW,(tip.y+uy*m+.5)/PH);
-              if(Math.hypot(qx-tip.fb[0],qy-tip.fb[1])<dl)lo=m;else hi=m;}
-            s2=(lo+hi)/2;}}
-        if(s2>0){tip.x+=ux*s2;tip.y+=uy*s2;tip.occ=true;[bx,by]=apply(cal.i2b,(tip.x+.5)/PW,(tip.y+.5)/PH);}
-      }}
+      const C=camera(),vE=dartV.E||DART_V0.E,vJ=vE.map(x=>x*.78),tol=2.5; // flights are a quarter of a dart or more
+      // follow the line from (x0,y0) in direction u through the old dart(s) and find where along it the point is
+      const trace=(x0,y0,ux,uy,F,fe,aMax)=>{
+        const px=(s,q)=>{const x=Math.round(x0+ux*s-uy*q),y=Math.round(y0+uy*s+ux*q);return x<0||y<0||x>=PW||y>=PH?-1:y*PW+x;};
+        const row=s=>{let o=0,n=0;for(let q=-1;q<=1;q++){const i=px(s,q);if(i<0)continue;if(isNew(i))n++;else if(isOld(i))o++;}return {o,n};};
+        // where the old dart starts to cover the line (a dart lying close beside it counts, too)
+        const row2=s=>{let o=0;for(let q=-2.5;q<=2.5;q+=.5){const i=px(s,q);if(i>=0&&!isNew(i)&&isOld(i))o++;}return o;};
+        let a=-1;for(let s=0;s<=aMax;s+=.5)if(row(s).o>=2||(s>=1.5&&row2(s)>=3)){a=s;break;}
+        if(a<0)return null;
+        const maxJ=Math.max(10,Rpx*.8);
+        // the covered stretch along the line (b), and a point showing again behind it (re);
+        // far from where the dart is seen its line is less certain: look a little to the sides there
+        let b=-1,re=-1,miss=0;const hid=[];
+        const hidAt=s=>{const w=Math.min(4,1+s*.06);for(let q=-w;q<=w;q+=.75){const i=px(s,q);if(i>=0&&!isNew(i)&&isOld(i))return true;}return false;};
+        for(let s=a;s<=a+maxJ;s+=.5){const r=row(s);const h=r.o>=1&&!r.n;if(h||hidAt(s))hid.push(s);
+          if(re<0){if(h){b=s;continue;}if(r.n>=1&&b>=0){re=s;miss=0;}continue;}
+          if(r.n>=1){re=s;miss=0;}else if((miss+=.5)>2)break;}
+        // each place s along the line is checked against what is seen of the dart, with its learned 3D shape:
+        // where the flight starts (J) and ends (E) would then have to appear
+        const X=q=>(q.x-x0)*ux+(q.y-y0)*uy,xF=X(F);
+        const xJm=fe.J&&!fe.J.noFlight?X(fe.J):null,wideEnd=fe.E&&fe.E.ok;
+        const wE=vE,wJ=vJ,wM=vE.map(x=>x*.64);
+        const cost=s=>{if(!C)return 0;const T={x:x0+ux*s,y:y0+uy*s},[px,py]=apply(cal.i2b,(T.x+.5)/PW,(T.y+.5)/PH);
+          const pj=proj3(C,px+wJ[0],py+wJ[1],wJ[2]),pe=proj3(C,px+wE[0],py+wE[1],wE[2]);
+          const xJ=X({x:pj[0],y:pj[1]}),xE=X({x:pe[0],y:pe[1]});let c=0;const q=(d,sg)=>c+=(d/sg)**2;
+          if(xJm!=null&&xJ<xJm-tol)q(xJm-tol-xJ,2);                    // a piece of flight is seen: the flight starts before it
+          if(xF<xE-1)q(xE-1-xF,1.5);                                    // nothing of the dart lies beyond the back of the flight
+          if(wideEnd&&xF>xE)q(xF-xE,3);                                 // the back of the flight is seen (may be cut short)
+          if(xJm==null){if(xF<xJ-tol)q(xJ-tol-xF,2);                    // no flight seen: what is seen ends before it starts,
+            const pm=proj3(C,px+wM[0],py+wM[1],wM[2]);q(xF-X({x:pm[0],y:pm[1]}),7);} // most likely where the barrel or shaft ends
+          return c;};
+        // the point is most likely where something covers it; but a thin steel point of the old dart hardly
+        // shows against the board, so a place where nothing is seen is only less likely, not ruled out
+        const hs=new Set(hid),end=a+maxJ,cand=[];
+        for(let s=a;s<=end;s+=.5)cand.push(s);if(re>=0&&!cand.includes(re))cand.push(re);
+        const cs=cand.map(s=>cost(s)+(hs.has(s)||s===re?0:1)),mc=Math.min(...cs),ok=cand.filter((_,i)=>cs[i]<=mc+.5).sort((p,q)=>p-q);
+        const s2=ok[ok.length>>1];
+        // the end that is seen may simply be the point: then the old dart next to it is no reason to move it
+        if(C&&cost(0)<=mc+1)return null;
+        return {s2,x:x0+ux*s2,y:y0+uy*s2,dbg:{a,b,re,s2,mc,n:ok.length,lo:ok[0],hi:ok[ok.length-1],x0,y0,u:[ux,uy],F:[F.x,F.y]}};
+      };
+      const onB=(x,y)=>Math.hypot(...apply(cal.i2b,(x+.5)/PW,(y+.5)/PH))<172;
+      // only a flight seen (wide all along): its direction says little about the dart's line
+      const wd=tip.wid||[],wmx=Math.max(0,...wd),flightOnly=wmx>=5&&wd.filter(w=>w>=wmx*.6).length>=wd.filter(w=>w>0).length*.6;
+      let r=flightOnly?null:trace(tip.x,tip.y,tip.dir[0],tip.dir[1],F,tip.feats||{},4);
+      if(r&&!(r.s2>0&&onB(r.x,r.y)))r=null; // a point must be in the board
+      // the "point" is not on the board at all: only the flight (and a bit of shaft) is seen, the rest is behind
+      // an old dart. With the learned 3D shape the back of the flight says where the point is; look there.
+      if(!r&&(flightOnly||!onB(tip.x,tip.y))&&C){let best=null,near=null;
+        for(const [Fe,Ne] of [[tip.ends[0],tip.ends[1]],[tip.ends[1],tip.ends[0]]]){
+          const P=pointFromFeat(Fe,"E");if(!P||Math.hypot(P[0],P[1])>172)continue;
+          const [pu,pv]=apply(cal.b2i,P[0],P[1]),Tx=pu*PW-.5,Ty=pv*PH-.5,d=Math.hypot(Tx-Ne.x,Ty-Ne.y);if(d<1)continue;
+          // it must be hidden: an old dart over it (close by)
+          let hidN=0;for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++){const x=Math.round(Tx)+dx,y=Math.round(Ty)+dy;if(x>=0&&y>=0&&x<PW&&y<PH){const i=y*PW+x;if(isOld(i)&&!isNew(i))hidN++;}}
+          if(hidN&&(!best||hidN>best.h))best={x:Tx,y:Ty,h:hidN,dbg:{fb:true,T:[+Tx.toFixed(1),+Ty.toFixed(1)],hidN}};
+          if(!hidN&&flightOnly&&(!near||d<near.d))near={x:Tx,y:Ty,d,dbg:{fb:true,T:[+Tx.toFixed(1),+Ty.toFixed(1)],hidN}};}
+        r=best||near;}
+      if(r){tip.dbg=r.dbg;tip.x=r.x;tip.y=r.y;tip.occ=true;[bx,by]=apply(cal.i2b,(tip.x+.5)/PW,(tip.y+.5)/PH);}
+    }
   }
   tip.bx=bx;tip.by=by;
   return {c,tip,blob,bx,by};
@@ -1318,7 +1438,7 @@ renderSetup();
   $('#installX').onclick=()=>{store.set('ds.instTip',true);$('#installTip').style.display='none';};}
 if('serviceWorker' in navigator&&location.protocol==='https:'&&!window.Capacitor)
   navigator.serviceWorker.register('sw.js').catch(()=>{});
-window.DS={buildReport,REP,learnDart,get dartVecs(){return dartVecs},set dartVecs(v){dartVecs=v},classify,LOG,simAvg,botSigma,hiFrom,frameFrom,findDart,ensureProc,get vp(){return vp},computeCal,detectBoard,boardSVG,scoreAt,route,homog,apply,tipOf,largestBlob,cal,get G(){return G},S,det};
+window.DS={buildReport,REP,learnDart,resetLearn,camera,proj3,pointFromFeat,get dartV(){return dartV},set dartV(o){dartV=o}, /* tests */classify,LOG,simAvg,botSigma,hiFrom,frameFrom,findDart,ensureProc,get vp(){return vp},computeCal,detectBoard,boardSVG,scoreAt,route,homog,apply,tipOf,largestBlob,cal,get G(){return G},S,det};
 }
 </script>
 </body>
