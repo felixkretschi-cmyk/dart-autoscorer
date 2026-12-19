@@ -641,8 +641,20 @@ function refineTip(t,sx,sy,L,cur,ref0,o){
 // find the new dart between two frames; returns {none} or {tip,blob,bx,by}
 // how a dart looks from this camera: board-plane offset from the flight end to the point (learned from clearly seen darts)
 let dartVecs=store.get('ds.dv',[]);
-function dartVec(){if(dartVecs.length<3)return null;const m=k=>[...dartVecs].map(v=>v[k]).sort((a,b)=>a-b)[dartVecs.length>>1];return [m(0),m(1)];}
-function learnDart(tip){if(!tip||tip.occ||!tip.fb)return;dartVecs.push([tip.bx-tip.fb[0],tip.by-tip.fb[1]]);if(dartVecs.length>12)dartVecs.shift();store.set('ds.dv',dartVecs);}
+// Two clearly visible darts are enough for a first estimate; use a component-wise
+// median (the mean for two samples) so one unusual throw cannot dominate it.
+function dartVec(){
+  if(dartVecs.length<2)return null;
+  const m=k=>{const a=dartVecs.map(v=>v[k]).sort((p,q)=>p-q),n=a.length;
+    return n%2?a[n>>1]:(a[n/2-1]+a[n/2])/2;};
+  return [m(0),m(1)];
+}
+function learnDart(tip){
+  if(!tip||tip.occ||!tip.fb)return;
+  const v=[tip.bx-tip.fb[0],tip.by-tip.fb[1]],len=Math.hypot(v[0],v[1]);
+  if(!Number.isFinite(len)||len<20||len>180)return;
+  dartVecs.push(v);if(dartVecs.length>12)dartVecs.shift();store.set('ds.dv',dartVecs);
+}
 function findDart(cur,refF,curHi,refH,opt={}){
   const {bin,dm,c,o,sh}=diffBin(cur,refF,S.thr,true);
   if(opt.excl)for(const i of opt.excl)bin[i]=0;
