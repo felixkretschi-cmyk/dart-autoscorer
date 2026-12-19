@@ -395,8 +395,24 @@ async function startCam(){
     video.srcObject=stream;await video.play().catch(()=>{});camBox.classList.add('live');
     try{const tr=stream.getVideoTracks()[0];const cp=tr.getCapabilities?.()||{};
       if(cp.focusMode?.includes('continuous'))tr.applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(()=>{});}catch(e){}
+    camLocked=false;
     return true;
   }catch(e){toast('Kein Kamerazugriff: '+(e.message||e.name),4000);return false;}
+}
+// once the board is found: stop the camera from refocusing / re-exposing on every dart (where the browser lets us)
+let camLocked=false;
+function lockCam(){
+  if(camLocked||!stream) return;camLocked=true;
+  try{const tr=stream.getVideoTracks()[0],cp=tr.getCapabilities?.()||{},st=tr.getSettings?.()||{},a={};
+    if(cp.focusMode?.includes('manual')&&st.focusDistance!=null){a.focusMode='manual';a.focusDistance=st.focusDistance;}
+    else if(cp.focusMode?.includes('single-shot'))a.focusMode='single-shot';
+    if(Object.keys(a).length)tr.applyConstraints({advanced:[a]}).then(()=>dlog('Kamera fixiert '+Object.keys(a).join(','))).catch(e=>dlog('Fixieren nicht möglich'));
+  }catch(e){}
+}
+function camInfo(){
+  try{const tr=stream?.getVideoTracks()[0];if(!tr) return '–';const cp=tr.getCapabilities?.()||{},st=tr.getSettings?.()||{};
+    return `Fokus ${st.focusMode||'?'} [${(cp.focusMode||[]).join('/')}] · Bel. ${st.exposureMode||'?'} [${(cp.exposureMode||[]).join('/')}] · WB ${st.whiteBalanceMode||'?'} [${(cp.whiteBalanceMode||[]).join('/')}]`;
+  }catch(e){return '–';}
 }
 let wake=null;
 async function keepAwake(){try{if(navigator.wakeLock&&!wake){wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>wake=null);}}catch(e){}}
@@ -526,7 +542,7 @@ function hiFrom(src,sw,sh){
 const grabHi=()=>hiFrom(video,video.videoWidth,video.videoHeight);
 function setRef(c){ref=c;refHi=c?grabHi():null;}
 /* ---------- report: keep what the camera saw for the last darts ---------- */
-const APPV='2026-12-19a';
+const APPV='2026-12-19b';
 const REP=[];let repLastReject=0;
 const jcv=document.createElement('canvas');
 function toJpeg(f,q=.82){if(!f)return null;jcv.width=f.W;jcv.height=f.H;const x=jcv.getContext('2d');
@@ -827,7 +843,7 @@ function isClean(cur){return cleanRef?diffBin(cur,cleanRef,S.thr).c<Math.max(12,
 function step(){
   const cur=grab();if(!cur) return;
   if(!ref||!prev){
-    setRef(cur);prev=cur;det.state='watch';
+    setRef(cur);prev=cur;det.state='watch';lockCam();
     // start of a human turn: the board as it is now is the empty board (darts were pulled before)
     if(G.phase==='throw'&&!G.turn.darts.length){cleanRef=cur;pullPending=false;sawPerson=false;render();}
     return;
@@ -843,10 +859,85 @@ function step(){
   if(++det.stable<5) return; // a dart can wobble for a moment
   det.state='watch';evaluate(cur);
 }
-let lastRecheck=0,lastBig=-1e9;
+// The phone refocused, re-exposed or was nudged: the whole picture changes a little (zoom by a fraction
+// of a percent, a pixel of shift, brightness). Find that change, so the old picture can be laid onto the new one.
+function samp(f,st,W,H,x,y,ch){
+  if(x<0)x=0;else if(x>W-1.001)x=W-1.001;if(y<0)y=0;else if(y>H-1.001)y=H-1.001;
+  const x0=x|0,y0=y|0,fx=x-x0,fy=y-y0,i=(y0*W+x0)*st+ch,j=i+W*st;
+  return (f[i]*(1-fx)+f[i+st]*fx)*(1-fy)+(f[j]*(1-fx)+f[j+st]*fx)*fy;
+}
+function fitCam(cur,rf){
+  const pts=[];for(let y=2;y<PH-2;y+=3)for(let x=2+(y%2);x<PW-2;x+=3)if(mask[y*PW+x])pts.push(y*PW+x);
+  if(pts.length<200) return null;
+  // brightness/contrast per colour by matching mean and spread: works without the pictures lining up
+  const g=[1,1,1],b=[0,0,0];
+  for(let ch=0;ch<3;ch++){let sa=0,sb=0,qa=0,qb=0,n=0;
+    for(const i of pts){const a=cur[i*3+ch],r=rf[i*3+ch];if(a>242||r>242)continue;sa+=a;sb+=r;qa+=a*a;qb+=r*r;n++;}
+    if(n<100) return null;const ma=sa/n,mb=sb/n,va=qa/n-ma*ma,vb=qb/n-mb*mb;
+    g[ch]=vb>1?Math.min(1.5,Math.max(.67,Math.sqrt(Math.max(va,0)/vb))):1;b[ch]=ma-g[ch]*mb;}
+  const cx=PW/2,cy=PH/2,thr=S.thr;
+  const bad=(s,dx,dy,lim)=>{let c=0;
+    for(const i of pts){const x=i%PW,y=(i-x)/PW,u=cx+(x-cx-dx)/s,v=cy+(y-cy-dy)/s,k=i*3;
+      for(let ch=0;ch<3;ch++)if(Math.abs(cur[k+ch]-(g[ch]*samp(rf,3,PW,PH,u,v,ch)+b[ch]))>thr){c++;break;}
+      if(c>=lim) break;}
+    return c;};
+  let best={s:1,dx:0,dy:0,c:bad(1,0,0,1e9)};
+  const tryIt=(s,dx,dy)=>{const c=bad(s,dx,dy,best.c);if(c<best.c)best={s,dx,dy,c};};
+  for(let s=.985;s<1.0151;s+=.005)for(let dy=-3;dy<=3;dy++)for(let dx=-3;dx<=3;dx++)tryIt(s,dx,dy);
+  for(const st of [.5,.25,.125]){const b0={...best},ss=st*.005;
+    for(const ds of [-ss,0,ss])for(const ey of [-st,0,st])for(const ex of [-st,0,st])tryIt(b0.s+ds,b0.dx+ex,b0.dy+ey);}
+  // with the pictures lined up: fit brightness again, ignoring the dart and blown-out spots
+  for(let it=0;it<2;it++){const {s,dx,dy}=best;
+    for(let ch=0;ch<3;ch++){let n=0,sx=0,sy=0,sxx=0,sxy=0;
+      for(const i of pts){const x=i%PW,y=(i-x)/PW,a=cur[i*3+ch];if(a>248||a<4)continue;
+        const r=samp(rf,3,PW,PH,cx+(x-cx-dx)/s,cy+(y-cy-dy)/s,ch);if(r>248||Math.abs(a-(g[ch]*r+b[ch]))>thr*2)continue;
+        n++;sx+=r;sy+=a;sxx+=r*r;sxy+=r*a;}
+      const D=n*sxx-sx*sx;if(n>100&&D>1){const gg=(n*sxy-sx*sy)/D;if(gg>.6&&gg<1.7){g[ch]=gg;b[ch]=(sy-gg*sx)/n;}}}
+    best.c=bad(s,dx,dy,1e9);}
+  return {...best,g,b};
+}
+function warpFrame(f,st,W,H,T){
+  const out=new (f.constructor)(f.length),k=W/PW,cx=W/2,cy=H/2,dx=T.dx*k,dy=T.dy*k;
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const u=cx+(x-cx-dx)/T.s,v=cy+(y-cy-dy)/T.s,o=(y*W+x)*st;
+    for(let ch=0;ch<3;ch++){const val=T.g[ch]*samp(f,st,W,H,u,v,ch)+T.b[ch];out[o+ch]=val<0?0:val>255?255:val;}
+    if(st===4)out[o+3]=255;}
+  return out;
+}
+// what is left after laying the pictures on top of each other: thin seams along sharp edges (a fraction of a
+// pixel off). Where a neighbour within rad matches, take the current value; a dart matches nowhere nearby.
+function absorbSeams(cur,w,st,W,H,rad,thr){
+  for(let y=rad;y<H-rad;y++)for(let x=rad;x<W-rad;x++){const o=(y*W+x)*st;
+    if(Math.max(Math.abs(cur[o]-w[o]),Math.abs(cur[o+1]-w[o+1]),Math.abs(cur[o+2]-w[o+2]))<=thr)continue;
+    let ok=false;
+    for(let dy=-rad;dy<=rad&&!ok;dy++)for(let dx=-rad;dx<=rad;dx++){const q=((y+dy)*W+x+dx)*st;
+      if(Math.max(Math.abs(cur[o]-w[q]),Math.abs(cur[o+1]-w[q+1]),Math.abs(cur[o+2]-w[q+2]))<=thr*.7){ok=true;break;}}
+    if(ok){w[o]=cur[o];w[o+1]=cur[o+1];w[o+2]=cur[o+2];}}
+  return w;
+}
+// lay ref (and the empty board) onto the current picture; true if that explains the big change
+function camShift(cur,c){
+  const T=fitCam(cur,ref);if(!T) return false;
+  const w=warpFrame(ref,3,PW,PH,T),c1=diffBin(cur,w,S.thr).c;
+  const info='s='+T.s.toFixed(4)+' d='+T.dx+','+T.dy+' g='+T.g.map(v=>v.toFixed(2)).join('/');
+  // only a small, even change of the whole picture; a person in front is never explained by it
+  if(c1>c*.7||c-c1<dartA*.5||c1>dartA*4||T.g.some(v=>v<.75||v>1.33)){dlog('Kamera-Ausgleich passt nicht c='+c+'→'+c1+' '+info);return false;}
+  const r2=absorbSeams(cur,w,3,PW,PH,1,S.thr),c2=diffBin(cur,r2,S.thr).c;
+  ref=r2;const hc=refHi&&grabHi();
+  if(refHi)refHi={d:hc&&hc.W===refHi.W?absorbSeams(hc.d,warpFrame(refHi.d,4,refHi.W,refHi.H,T),4,refHi.W,refHi.H,2,S.thr):warpFrame(refHi.d,4,refHi.W,refHi.H,T),W:refHi.W,H:refHi.H};
+  if(cleanRef)cleanRef=absorbSeams(cur,warpFrame(cleanRef,3,PW,PH,T),3,PW,PH,1,S.thr);
+  // the board moved with the picture: move the calibration along
+  if(Math.abs(T.s-1)>.0015||Math.hypot(T.dx,T.dy)>.3){
+    cal.pts=cal.pts.map(([u,v])=>[.5+T.s*(u-.5)+T.dx/PW,.5+T.s*(v-.5)+T.dy/PH]);computeCal();store.set('ds.cal',cal.pts);calGen++;
+    buildMask();vp=vanish();maskKey=PH+'|'+cal.pts.join();}
+  dlog('Kamera verstellt (Fokus/Licht) → ausgeglichen c='+c+'→'+c1+'→'+c2+' '+info);
+  return true;
+}
+let lastRecheck=0,lastBig=-1e9,calGen=0;
 function evaluate(cur){
-  const c=diffBin(cur,ref,S.thr).c;det.c=c;
-  const minD=Math.max(12,boardN*.0016),maxD=boardN*.29,big=boardN*.4,person=det.peak>big;
+  let c=diffBin(cur,ref,S.thr).c;det.c=c;
+  const minD=Math.max(12,boardN*.0016),maxD=boardN*.29,big=boardN*.4;let person=det.peak>big;
+  // a big change that is just the camera refocusing / re-exposing: undo it, then look for darts as usual
+  if((c>maxD||c>dartA*1.5||(person&&c>minD*3))&&camShift(cur,c)){c=diffBin(cur,ref,S.thr).c;det.c=c;person=false;}
   // darts pulled? = board looks empty again, or someone was at the board and has left again
   const pulled=()=>{
     if(person)sawPerson=true;
@@ -876,7 +967,7 @@ function evaluate(cur){
     sawPerson=true;setRef(cur);dlog('Person an der Scheibe → Rest Miss, warte aufs Ziehen');afterChange();
     if(G.phase!=='takeout'){commitTurn(true);}
     return;}
-  if(person||c>maxD){dlog('groß c='+c+' peak='+det.peak);if(!G.turn.darts.length)cleanRef=cur; /* no darts yet: what is left after the movement is the empty board */setRef(cur);toast('Große Bewegung – Referenz neu gesetzt');
+  if(person||c>maxD){dlog('groß c='+c+' peak='+det.peak+' n='+det.movN);if(!G.turn.darts.length)cleanRef=cur; /* no darts yet: what is left after the movement is the empty board */setRef(cur);toast('Große Bewegung – Referenz neu gesetzt');
     // the phone may have been bumped: look for the board again (quietly, at most every 5 s)
     if(performance.now()-lastRecheck>5000){lastRecheck=performance.now();setTimeout(()=>runAuto(3,true),1200);}
     return;}
@@ -1112,7 +1203,7 @@ async function runAuto(tries=8,quiet=false){
   try{
     if(!stream&&(quiet||!await startCam())){if(!quiet)autoMsg('Kamera nicht verfügbar.');return false;}
     if(!quiet)autoMsg('Suche die Scheibe …');
-    let best=null,last=null,cur=-1;
+    let best=null,last=null,cur=-1;const gen0=calGen;
     for(let t=0;t<tries;t++){
       await new Promise(r=>setTimeout(r,t?250:700));
       const f=grabAuto();if(!f) continue;
@@ -1126,6 +1217,7 @@ async function runAuto(tries=8,quiet=false){
     if(cur>=.8&&best.score<cur+.04){ // keep a calibration that fits as well (and any ⟲/⟳ correction in it)
       if(!quiet)autoMsg(`Scheibe passt zur gespeicherten Einstellung (${Math.round(cur*100)} %). Steht die gelbe 20 nicht auf der echten 20? Mit ⟲ / ⟳ verschieben.`);
       return true;}
+    if(calGen!==gen0) return true; // the camera shifted meanwhile and the calibration was moved along: these frames are old
     cal.pts=best.pts;computeCal();calFresh=true;if(S.cv!==2){S.cv=2;S.rot=0;saveS();}
     placeHandles();autoDbg={pts:best.dbg,t:performance.now()};
     store.set('ds.cal',cal.pts);cal.saved=true;
@@ -1371,6 +1463,7 @@ async function buildReport(){
   if($('#repNote').value.trim())lines.push('Anmerkung: '+$('#repNote').value.trim());
   const vis=(G?.turn?.darts||[]).map(d=>d.label+(d.src==='cam'?'':'*')).join(' ');
   lines.push(`Aufnahme jetzt: ${vis||'–'} · Spieler ${G?curP().name:'–'} · Phase ${G?.phase||'–'} · Empf. ${S.thr} · Spitze ${S.tip} · Kamera ${video.videoWidth}×${video.videoHeight}`);
+  lines.push(camInfo());
   const log=LOG.slice(-28);
   const evs=REP.slice(-6).reverse();
   const imgs=await Promise.all(evs.map(async e=>[await loadImg(e.b),await loadImg(e.a)]));
